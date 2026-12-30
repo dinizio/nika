@@ -79,10 +79,14 @@ process.stdin.once('data', chunk => {
     assert.equal(result.status, "completed");
     assert.ok(result.steps.some(step => step.includes("grep login")));
     assert.ok(result.steps.some(step => step.includes("auth.service.ts")));
-    const widget = formatAgentWidget([result]).join("\n");
+    const widget = formatAgentWidget([result], { limit: 4 }).join("\n");
+    assert.equal(result.model.provider, "mock");
+    assert.equal(result.model.id, "mock");
+    assert.match(widget, /agents 1\/4/);
     assert.match(widget, /explorer/);
-    assert.match(widget, /grep login/);
-    assert.match(widget, /auth.service.ts/);
+    assert.match(widget, /mock\/mock/);
+    assert.equal(widget.split("\n").length, 2);
+    assert.equal(formatAgentWidget([{ ...result, status: "disconnected" }]), undefined);
   } finally { manager.closeAll(); }
 });
 
@@ -94,6 +98,12 @@ test("extension registers lifecycle tools and rejects unapproved implementers", 
   assert.match(event.systemPromptOptions.sections.subagents, /Delegation rules/);
   assert.deepEqual(Object.keys(tools).sort(), ["agent_status", "close_agent", "resume_agent", "send_agent", "spawn_agent", "wait_agent"]);
   assert.equal(typeof commands.agents.handler, "function");
+  const theme = { fg: (_color, text) => text };
+  const view = tools.spawn_agent.renderResult({ details: { role: "explorer", status: "completed", model: { provider: "xai", id: "grok-4.7" }, activity: "reading", result: "full report" } }, { expanded: false }, theme);
+  const rendered = view.render(48).join("\n");
+  assert.match(rendered, /grok-4.7/);
+  assert.match(rendered, /expand for the report/);
+  assert.equal(rendered.includes("full report"), false);
   for (const role of ["coordinator", "analyst", "architect", "designer", "developer", "explorer", "researcher", "tester", "reviewer"]) assert.ok(tools.spawn_agent.parameters.properties.role.enum.includes(role));
   const ctx = { cwd: "/tmp", model: { provider: "mock", id: "mock" }, hasUI: false };
   await assert.rejects(tools.spawn_agent.execute("1", { role: "implementer", task: "Change files" }, undefined, undefined, ctx), /approval/);
@@ -130,6 +140,34 @@ test("manager persists subagent sessions and resumes a saved agent", async () =>
   await second.resume(started.id, { task: "Continue", cwd: process.cwd(), model: { provider: "mock", id: "mock" } });
   assert.equal((await wait(second, started.id)).result, "Saved 1");
   second.close(started.id);
+});
+
+test("saved sessions do not consume the live agent limit, and a role override selects the child model", async () => {
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const stateDir = mkdtempSync(join(tmpdir(), "subagents-limit-"));
+  const sessionFile = join(stateDir, "session.jsonl");
+  writeFileSync(sessionFile, "{}\n");
+  writeFileSync(join(stateDir, "agents.json"), JSON.stringify({
+    version: 1,
+    agents: [1, 2, 3, 4].map(index => ({ id: `saved-${index}`, role: "planner", sessionFile, model: { provider: "old", id: "old" }, createdAt: new Date().toISOString() })),
+  }));
+  const calls = [];
+  const manager = createAgentManager({
+    launch: (command, args, options) => { calls.push(args); return launch(command, args, options); },
+    stateDir,
+  });
+  try {
+    assert.equal(manager.slots().used, 0);
+    assert.equal(manager.list().length, 4);
+    manager.configure({ roles: { reviewer: { provider: "xai", model: "grok-4.7" } } });
+    const started = await manager.start({ role: "reviewer", task: "Review", model: { provider: "parent", id: "parent-model" }, cwd: process.cwd() });
+    assert.equal(started.model.provider, "xai");
+    assert.equal(started.model.id, "grok-4.7");
+    assert.equal(calls[0][calls[0].indexOf("--model") + 1], "grok-4.7");
+    assert.equal(calls[0][calls[0].indexOf("--provider") + 1], "xai");
+  } finally { manager.closeAll(); }
 });
 
 test("sandboxed subagents use bwrap with writable cwd and isolated Pi config", async () => {
