@@ -15,8 +15,8 @@
     "id": "rules",
     "resources": {
       "rules": [
-        ".pi/rules/*.md",
-        ".pi/rules/*.mdc"
+        ".agents/rules/*.md",
+        ".agents/rules/*.mdc"
       ],
       "commands": [
         "propose_project_rule",

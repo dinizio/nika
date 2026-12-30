@@ -137,7 +137,7 @@ export default function (pi: ExtensionAPI): void {
   pi.registerTool?.<typeof proposeParameters, { path?: string }>({
     name: "propose_project_rule",
     label: "Propose a project rule",
-    description: "Propose a durable project instruction after an approved correction or verified repeated mistake. Requires interactive approval and writes a new .pi/rules/<name>.md in the trusted active project. Never overwrites an existing rule or includes secrets.",
+    description: "Propose a durable project instruction after an approved correction or verified repeated mistake. Requires interactive approval and writes a new .agents/rules/<name>.md in the trusted active project. Never overwrites an existing rule or includes secrets.",
     parameters: proposeParameters,
     async execute(_id, params, signal, _update, ctx) {
       if (signal?.aborted || !ctx.hasUI) return textResult("Not saved: interactive approval is required.", {});
@@ -146,16 +146,13 @@ export default function (pi: ExtensionAPI): void {
         throw new Error("Invalid rule name or content.");
       }
       const result = readProjectRules(ctx.cwd);
-      if (!result.exists && !existsSync(join(result.root, ".pi"))) {
-        throw new Error("The project .pi directory is missing. Create .pi/settings.json first.");
-      }
-      const target = join(result.root, ".pi", "rules", `${params.name}.md`);
+      const target = join(result.root, ".agents", "rules", `${params.name}.md`);
       if (existsSync(target)) throw new Error("A rule with that name already exists; review it manually.");
-      const approved = await ctx.ui.confirm("Save this project rule?", `File: .pi/rules/${params.name}.md\n\n${params.content}`);
+      const approved = await ctx.ui.confirm("Save this project rule?", `File: .agents/rules/${params.name}.md\n\n${params.content}`);
       if (!approved || signal?.aborted) return textResult("Not saved.", {});
-      mkdirSync(join(result.root, ".pi", "rules"), { recursive: true });
+      mkdirSync(join(result.root, ".agents", "rules"), { recursive: true });
       writeFileSync(target, `${params.content.trim()}\n`, { flag: "wx", mode: 0o644 });
-      return textResult(`Saved project rule .pi/rules/${params.name}.md`, { path: `.pi/rules/${params.name}.md` });
+      return textResult(`Saved project rule .agents/rules/${params.name}.md`, { path: `.agents/rules/${params.name}.md` });
     },
   });
 

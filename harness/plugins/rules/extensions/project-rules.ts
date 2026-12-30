@@ -110,7 +110,7 @@ function parseRuleCached(relativePath: string, path: string, stats: { mtimeNs: b
 
 export function readProjectRules(cwd: string, options: { root?: string } = {}): ProjectRulesResult {
   const root = options.root ?? projectRoot(cwd);
-  const configDir = join(root, ".pi");
+  const configDir = join(root, ".agents");
   const dir = join(configDir, "rules");
   try {
     if (lstatSync(configDir).isSymbolicLink() || lstatSync(dir).isSymbolicLink()) {
@@ -138,7 +138,7 @@ export function readProjectRules(cwd: string, options: { root?: string } = {}): 
       total += size;
       if (size > MAX_FILE_BYTES || total > MAX_BYTES) throw new Error("Project rule size limit exceeded.");
       const relativePath = relative(root, path).split("\\").join("/");
-      const name = relativePath.replace(/^\.pi\/rules\//, "").replace(/\.(md|mdc)$/, "");
+      const name = relativePath.replace(/^\.agents\/rules\//, "").replace(/\.(md|mdc)$/, "");
       const parsed = parseRuleCached(relativePath, path, stats);
       rules.push({ name, path: relativePath, ...parsed });
     }
