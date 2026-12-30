@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import extension, { addMemory, deleteMemory, listMemories, memoryDirectory, memoryScore, selectMemories } from "../harness/plugins/memory/extensions/memory.js";
+import extension, { addMemory, deleteMemory, listMemories, memoryDirectory, memoryScore, searchMemories, selectMemories } from "../harness/plugins/memory/extensions/memory.js";
 
 async function withState(fn) {
   const state = await mkdtemp(join(tmpdir(), "memory-test-"));
@@ -33,6 +33,16 @@ test("invalid input is rejected and priority limits injection", () => withState(
   assert.equal(selected.length, 20);
   assert.equal(selected[0].id, item.id);
   assert.equal(JSON.parse(await readFile(join(dir, `${item.id}.json`))).priority, 5);
+}));
+
+test("memory selection keeps priority order and scope limits with many records", () => withState(async env => {
+  for (let index = 0; index < 200; index++) await addMemory("/project/a", "global", `Preference ${index} about response style`, env);
+  const selected = await selectMemories("/project/a", env, "response style");
+  assert.equal(selected.length, 20);
+  assert.equal(selected.every(item => item.scope === "global"), true);
+  assert.equal(selected[0].priority, 3);
+  const matches = await searchMemories(await listMemories("/project/a", "global", env), "response style");
+  assert.equal(matches.length, 200);
 }));
 
 test("memory score rewards lexical relevance without claiming verification", () => {

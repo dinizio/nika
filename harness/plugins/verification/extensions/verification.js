@@ -4,6 +4,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const MAX_OUTPUT = 16000;
+const DEFAULT_CONCURRENCY = 16;
+
+function concurrencyLimit(env) {
+  const raw = Number.parseInt(env.HARNESS_VERIFIER_CONCURRENCY ?? "", 10);
+  if (!Number.isInteger(raw) || raw < 1) return DEFAULT_CONCURRENCY;
+  return Math.min(raw, 32);
+}
 
 export function verifierConfigPath(env = process.env) {
   const base = env.XDG_CONFIG_HOME?.startsWith("/") ? env.XDG_CONFIG_HOME : join(homedir(), ".config");
@@ -62,10 +69,22 @@ export function registerVerifiers(pi, verifiers, env = process.env) {
   };
   const runSuite = async (params, ctx, signal) => {
     validateCases(params);
+    const categories = ["original", "regression", "newCases"];
+    const ordered = [];
+    for (const category of categories) for (const name of new Set(params[category])) if (!ordered.includes(name)) ordered.push(name);
+    const serialNames = ordered.filter(name => verifiers[name].parallel !== true);
+    const parallelNames = ordered.filter(name => verifiers[name].parallel === true);
+    const details = new Map();
+    for (const name of serialNames) details.set(name, (await runOne(name, ctx.cwd, signal)).details);
+    const limit = concurrencyLimit(env);
+    for (let index = 0; index < parallelNames.length; index += limit) {
+      const batch = parallelNames.slice(index, index + limit);
+      const settled = await Promise.all(batch.map(async name => [name, (await runOne(name, ctx.cwd, signal)).details]));
+      for (const [name, result] of settled) details.set(name, result);
+    }
     const results = {};
-    for (const category of ["original", "regression", "newCases"]) {
-      results[category] = {};
-      for (const name of [...new Set(params[category])]) results[category][name] = (await runOne(name, ctx.cwd, signal)).details;
+    for (const category of categories) {
+      results[category] = Object.fromEntries([...new Set(params[category])].map(name => [name, details.get(name)]));
     }
     return results;
   };

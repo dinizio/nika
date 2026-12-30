@@ -34,6 +34,14 @@ test("conditional .mdc rules match globs and manual mentions; symlinks are rejec
   assert.throws(() => readProjectRules(cwd), /Symbolic links/);
 }));
 
+test("cached rule parsing follows file changes", () => withProject(cwd => {
+  const file = join(cwd, ".pi/rules/general.md");
+  writeFileSync(file, "First version.\n");
+  assert.match(readProjectRules(cwd).rules[0].text, /First version/);
+  writeFileSync(file, "Second version.\n");
+  assert.match(readProjectRules(cwd).rules[0].text, /Second version/);
+}));
+
 test("trusted project rules are injected and untrusted rules block agent tools", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "rules-test-"));
   try {

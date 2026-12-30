@@ -5,16 +5,27 @@ import { extname, join, relative } from "node:path";
 const MAX_FILES = 64;
 const MAX_BYTES = 64 * 1024;
 const MAX_FILE_BYTES = 16 * 1024;
+const parsedCache = new Map();
+const regexCache = new Map();
+
+const ROOT_CACHE_TTL_MS = 2000;
+const rootCache = new Map();
 
 export function projectRoot(cwd) {
   const current = realpathSync(cwd);
+  const cached = rootCache.get(current);
+  if (cached && Date.now() - cached.at < ROOT_CACHE_TTL_MS) return cached.root;
+  let root = current;
   try {
-    const root = execFileSync("git", ["-C", current, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 1500 }).trim();
-    return realpathSync(root);
-  } catch { return current; }
+    root = realpathSync(execFileSync("git", ["-C", current, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 1500 }).trim());
+  } catch { /* A directory outside a repository is its own project root. */ }
+  rootCache.set(current, { root, at: Date.now() });
+  return root;
 }
 
 export function globToRegExp(glob) {
+  const cached = regexCache.get(glob);
+  if (cached) return cached;
   const normalized = glob.replaceAll("\\", "/").replace(/^\.\//, "").replace(/^\/+/, "");
   if (!normalized || normalized.includes("..")) throw new Error(`Invalid glob: ${glob}`);
   let pattern = "";
@@ -34,7 +45,9 @@ export function globToRegExp(glob) {
       pattern += `[${body}]`; i = end;
     } else pattern += char.replace(/[.+^${}()|\\]/g, "\\$&");
   }
-  return new RegExp(`^${pattern}$`);
+  const regex = new RegExp(`^${pattern}$`);
+  regexCache.set(glob, regex);
+  return regex;
 }
 
 function parseYamlScalar(value) {
@@ -75,8 +88,18 @@ function parseRule(name, content) {
   return { always, globs, description, text };
 }
 
-export function readProjectRules(cwd) {
-  const root = projectRoot(cwd);
+function parseRuleCached(relativePath, path, stats) {
+  const key = `${path}:${stats.mtimeNs}:${stats.size}`;
+  const cached = parsedCache.get(path);
+  if (cached?.key === key) return cached.rule;
+  const rule = parseRule(relativePath, readFileSync(path, "utf8"));
+  if (parsedCache.size > 512) parsedCache.clear();
+  parsedCache.set(path, { key, rule });
+  return rule;
+}
+
+export function readProjectRules(cwd, { root: knownRoot } = {}) {
+  const root = knownRoot ?? projectRoot(cwd);
   const configDir = join(root, ".pi");
   const dir = join(configDir, "rules");
   try {
@@ -95,12 +118,13 @@ export function readProjectRules(cwd) {
       if (entry.isDirectory()) { visit(path, depth + 1); continue; }
       if (!entry.isFile() || ![".md", ".mdc"].includes(extname(entry.name))) continue;
       if (rules.length >= MAX_FILES) throw new Error("Too many project rule files.");
-      const size = lstatSync(path).size;
+      const stats = lstatSync(path, { bigint: true });
+      const size = Number(stats.size);
       total += size;
       if (size > MAX_FILE_BYTES || total > MAX_BYTES) throw new Error("Project rule size limit exceeded.");
       const relativePath = relative(root, path).split("\\").join("/");
       const name = relativePath.replace(/^\.pi\/rules\//, "").replace(/\.(md|mdc)$/, "");
-      const parsed = parseRule(relativePath, readFileSync(path, "utf8"));
+      const parsed = parseRuleCached(relativePath, path, stats);
       rules.push({ name, path: relativePath, ...parsed });
     }
   }
@@ -209,7 +233,7 @@ export default function (pi) {
   pi.on("context", async event => {
     if (issue || !projectRootPath) return;
     let result;
-    try { result = readProjectRules(projectRootPath); } catch (error) { return; }
+    try { result = readProjectRules(projectRootPath, { root: projectRootPath }); } catch (error) { return; }
     const selected = applicableRules(result.rules, { touched });
     const newRules = selected.filter(rule => !activeNames.has(rule.name));
     if (!newRules.length) return;

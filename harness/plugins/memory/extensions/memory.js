@@ -5,12 +5,27 @@ import { join, resolve } from "node:path";
 
 const MAX_TEXT = 1000;
 const MAX_INJECTED = 20;
+const READ_CONCURRENCY = 32;
 
 export function memoryDirectory(cwd, scope, env = process.env) {
   const base = env.XDG_STATE_HOME && env.XDG_STATE_HOME.startsWith("/")
     ? env.XDG_STATE_HOME : join(homedir(), ".local", "state");
   const project = createHash("sha256").update(resolve(cwd)).digest("hex");
   return join(base, "nika", "memory", scope === "global" ? "global" : project);
+}
+
+function isValidRecord(item, file) {
+  return item.id === file.slice(0, -5) && typeof item.text === "string" && item.text.length > 0 && item.text.length <= MAX_TEXT && typeof item.createdAt === "string" && !Number.isNaN(Date.parse(item.createdAt)) && Number.isInteger(item.priority) && item.priority >= 1 && item.priority <= 5;
+}
+
+async function readMemoryFile(dir, file) {
+  try {
+    const item = JSON.parse(await readFile(join(dir, file), "utf8"));
+    return isValidRecord(item, file) ? item : undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError || error.code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
 export async function listMemories(cwd, scope, env) {
@@ -20,16 +35,11 @@ export async function listMemories(cwd, scope, env) {
     if (error.code === "ENOENT") return [];
     throw error;
   }
+  const candidates = files.sort().filter(file => /^[0-9a-f-]{36}\.json$/.test(file));
   const records = [];
-  for (const file of files.sort()) {
-    if (!/^[0-9a-f-]{36}\.json$/.test(file)) continue;
-    try {
-      const item = JSON.parse(await readFile(join(dir, file), "utf8"));
-      if (item.id === file.slice(0, -5) && typeof item.text === "string" && item.text.length > 0 && item.text.length <= MAX_TEXT && typeof item.createdAt === "string" && !Number.isNaN(Date.parse(item.createdAt)) && Number.isInteger(item.priority) && item.priority >= 1 && item.priority <= 5) records.push(item);
-    } catch (error) {
-      if (error instanceof SyntaxError || error.code === "ENOENT") continue;
-      throw error;
-    }
+  for (let index = 0; index < candidates.length; index += READ_CONCURRENCY) {
+    const batch = await Promise.all(candidates.slice(index, index + READ_CONCURRENCY).map(file => readMemoryFile(dir, file)));
+    for (const item of batch) if (item) records.push(item);
   }
   return records;
 }
@@ -68,19 +78,29 @@ export function searchMemories(items, query = "") {
   return items.filter(item => terms.some(term => item.text.toLocaleLowerCase().includes(term)));
 }
 
-export function memoryScore(item, query = "") {
-  const words = text => new Set((text.toLocaleLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []));
-  const queryWords = words(query);
-  const memoryWords = words(item.text);
+function wordSet(text) {
+  return new Set((text.toLocaleLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []));
+}
+
+function scoreWords(item, queryWords) {
+  const memoryWords = wordSet(item.text);
   const matches = [...queryWords].filter(word => memoryWords.has(word)).length;
   return item.priority + Math.min(matches, 5);
 }
 
+export function memoryScore(item, query = "") {
+  return scoreWords(item, wordSet(query));
+}
+
 export async function selectMemories(cwd, env, query = "") {
   const [global, project] = await Promise.all([listMemories(cwd, "global", env), listMemories(cwd, "project", env)]);
-  return [...global.map(item => ({ ...item, scope: "global" })), ...project.map(item => ({ ...item, scope: "project" }))]
-    .sort((a, b) => memoryScore(b, query) - memoryScore(a, query) || b.createdAt.localeCompare(a.createdAt))
-    .slice(0, MAX_INJECTED);
+  const candidates = [...global.map(item => ({ ...item, scope: "global" })), ...project.map(item => ({ ...item, scope: "project" }))];
+  const queryWords = wordSet(query);
+  return candidates
+    .map(item => ({ item, score: scoreWords(item, queryWords) }))
+    .sort((a, b) => b.score - a.score || b.item.createdAt.localeCompare(a.item.createdAt))
+    .slice(0, MAX_INJECTED)
+    .map(entry => entry.item);
 }
 
 function parseScope(args) {
