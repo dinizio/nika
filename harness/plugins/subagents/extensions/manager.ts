@@ -14,10 +14,7 @@ export const roles: Record<AgentRole, string> = Object.fromEntries(
 
 export const MAX_TASK = 12000;
 
-const MAX_RESULT = 24000;
 const MAX_LINE = 2 * 1024 * 1024;
-const MAX_STEPS = 24;
-const DEFAULT_MAX_AGENTS = 4;
 const DEFAULT_RUN_TIMEOUT = 180000;
 const RPC_TIMEOUT = 30000;
 
@@ -36,7 +33,6 @@ export interface SubagentRoleConfig {
 }
 
 export interface SubagentPluginConfig {
-  maxAgents?: number;
   runTimeoutMs?: number;
   sandbox?: boolean;
   roles?: Record<string, SubagentRoleConfig>;
@@ -48,7 +44,6 @@ interface RoleOverride {
 }
 
 interface ManagerSettings {
-  maxAgents: number;
   runTimeout: number;
   roles: Record<string, RoleOverride>;
   sandbox: boolean;
@@ -67,6 +62,7 @@ interface Agent {
   activity: string;
   steps: string[];
   result: string;
+  task: string;
   createdAt: string;
   pending: Map<string, PendingCommand>;
   buffer: string;
@@ -87,6 +83,7 @@ interface PersistedRecord {
   sessionFile: string;
   projectInstructions?: string;
   model?: ModelRef;
+  task?: string;
   createdAt?: string;
 }
 
@@ -161,12 +158,12 @@ export interface ResumeOptions {
 export interface AgentManager {
   configure(config: SubagentPluginConfig): void;
   resolveModel(role: string, parent: ModelRef | undefined): ModelRef | undefined;
-  slots(): { used: number; limit: number };
   start(options: StartOptions): Promise<AgentSnapshot>;
   resume(id: string, options: ResumeOptions): Promise<AgentSnapshot>;
   status(id: string): AgentSnapshot;
   list(): AgentSnapshot[];
   send(id: string, task: string): Promise<AgentSnapshot>;
+  stop(id: string): void;
   close(id: string): void;
   closeAll(options?: { preserve?: boolean }): void;
 }
@@ -202,10 +199,6 @@ function childModel(settings: ManagerSettings, role: string, parent: ModelRef | 
   return settings.roles[role]?.model ?? parent;
 }
 
-function holdsSlot(agent: Agent): boolean {
-  return agent.status !== "disconnected" && agent.status !== "closed";
-}
-
 export function createAgentManager({
   launch = spawn,
   onUsage = () => {},
@@ -214,7 +207,7 @@ export function createAgentManager({
   runTimeout = DEFAULT_RUN_TIMEOUT,
 }: AgentManagerOptions = {}): AgentManager {
   const agents = new Map<string, Agent>();
-  const settings: ManagerSettings = { maxAgents: DEFAULT_MAX_AGENTS, runTimeout, roles: {}, sandbox: false };
+  const settings: ManagerSettings = { runTimeout, roles: {}, sandbox: false };
   const persisted = new Map<string, PersistedRecord>();
   const registryFile = stateDir ? join(stateDir, "agents.json") : null;
 
@@ -226,6 +219,7 @@ export function createAgentManager({
       sessionFile: agent.sessionFile as string,
       projectInstructions: agent.projectInstructions,
       model: agent.model,
+      task: agent.task,
       createdAt: agent.createdAt,
     }));
     for (const [id, record] of persisted) if (!records.some(item => item.id === id)) records.push(record);
@@ -243,7 +237,7 @@ export function createAgentManager({
       if (!data || typeof data !== "object") return;
       const parsed = data as { version?: unknown; agents?: unknown };
       if (parsed.version !== 1 || !Array.isArray(parsed.agents)) return;
-      for (const raw of parsed.agents.slice(-50) as unknown[]) {
+      for (const raw of parsed.agents as unknown[]) {
         if (!raw || typeof raw !== "object") continue;
         const candidate = raw as Partial<PersistedRecord>;
         if (typeof candidate.id !== "string" || typeof candidate.role !== "string" || !Object.hasOwn(roles, candidate.role)) continue;
@@ -254,12 +248,14 @@ export function createAgentManager({
           sessionFile: candidate.sessionFile,
           projectInstructions: typeof candidate.projectInstructions === "string" ? candidate.projectInstructions : undefined,
           model: isModelRef(candidate.model) ? candidate.model : undefined,
+          task: typeof candidate.task === "string" ? candidate.task : undefined,
           createdAt: typeof candidate.createdAt === "string" ? candidate.createdAt : new Date().toISOString(),
         };
         persisted.set(record.id, record);
         if (!agents.has(record.id)) {
           agents.set(record.id, {
             ...record,
+            task: record.task ?? "",
             createdAt: record.createdAt ?? new Date().toISOString(),
             status: "disconnected",
             pending: new Map(),
@@ -278,7 +274,6 @@ export function createAgentManager({
   loadPersisted();
 
   function configure(config: SubagentPluginConfig = {}): void {
-    if (typeof config.maxAgents === "number" && Number.isInteger(config.maxAgents) && config.maxAgents >= 1 && config.maxAgents <= 16) settings.maxAgents = config.maxAgents;
     if (typeof config.runTimeoutMs === "number" && Number.isInteger(config.runTimeoutMs) && config.runTimeoutMs >= 1000 && config.runTimeoutMs <= 3600000) settings.runTimeout = config.runTimeoutMs;
     if (typeof config.sandbox === "boolean") settings.sandbox = config.sandbox;
     if (config.roles && typeof config.roles === "object") {
@@ -296,7 +291,6 @@ export function createAgentManager({
 
   function note(agent: Agent, step: string): void {
     agent.steps.push(step);
-    if (agent.steps.length > MAX_STEPS) agent.steps.shift();
     agent.activity = step;
     onChange();
   }
@@ -366,7 +360,7 @@ export function createAgentManager({
       agent.lastStopReason = message.stopReason;
       const text = (message.content ?? []).filter(part => part.type === "text").map(part => part.text ?? "").join("\n").trim();
       if (text) {
-        agent.result = text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}\n[Report truncated.]` : text;
+        agent.result = text;
         note(agent, clipText(text, 72));
       }
       if (message.usage && message.provider && message.model) {
@@ -406,16 +400,16 @@ export function createAgentManager({
       status: agent.status,
       activity: agent.activity,
       steps: [...agent.steps],
+      task: agent.task,
+      createdAt: agent.createdAt,
       ...(agent.model ? { model: { provider: agent.model.provider, id: agent.model.id } } : {}),
-      ...(agent.status === "completed" ? { result: agent.result } : {}),
+      ...(agent.result ? { result: agent.result } : {}),
       ...(agent.error ? { error: agent.error } : {}),
     };
   }
 
-  function slots(): { used: number; limit: number } {
-    let used = 0;
-    for (const agent of agents.values()) if (holdsSlot(agent)) used += 1;
-    return { used, limit: settings.maxAgents };
+  function isDisconnected(agent: Agent): boolean {
+    return agent.status === "disconnected";
   }
 
   async function startTurn(agent: Agent, task: string): Promise<void> {
@@ -432,7 +426,7 @@ export function createAgentManager({
       const disposition = (response as { disposition?: string } | null)?.disposition;
       if (disposition !== "started") throw new Error("Agent did not start the requested task.");
     } catch (error) {
-      terminate(agent, "failed", (error as Error).message);
+      if (!isDisconnected(agent)) terminate(agent, "failed", (error as Error).message);
       throw error;
     }
   }
@@ -442,8 +436,6 @@ export function createAgentManager({
     if (!Object.hasOwn(roles, role) || typeof task !== "string" || !task.trim() || task.length > MAX_TASK) throw new Error("Invalid role or task.");
     const resolved = childModel(settings, role, model);
     if (!resolved?.provider || !resolved?.id) throw new Error("No model is available for the subagent.");
-    const open = slots();
-    if (open.used >= open.limit) throw new Error(`Agent limit reached (${open.used}/${open.limit}). Close an agent first.`);
     const override = settings.roles[role] ?? {};
     const access: Access = override.access ?? (["developer", "implementer"].includes(role) ? "write" : ["tester", "researcher"].includes(role) ? "shell" : "read");
     const tools = TOOL_SETS[access].join(",");
@@ -481,6 +473,7 @@ export function createAgentManager({
       result: "",
       activity: "starting",
       steps: [],
+      task,
       projectInstructions,
       model: childModelRef,
       createdAt,
@@ -516,7 +509,7 @@ export function createAgentManager({
     child.stderr?.on("data", () => {});
     child.on("error", () => terminate(agent, "failed", "Could not start agent process."));
     child.on("close", () => {
-      if (!["closed", "failed"].includes(agent.status)) terminate(agent, "failed", "Agent process exited.");
+      if (!["disconnected", "closed", "failed"].includes(agent.status)) terminate(agent, "failed", "Agent process exited.");
     });
     try {
       if (signal?.aborted) throw new Error("Delegation cancelled.");
@@ -530,9 +523,11 @@ export function createAgentManager({
       }
       return snapshot(agent);
     } catch (error) {
-      terminate(agent, "failed", (error as Error).message);
-      agents.delete(agent.id);
-      onChange();
+      if (!isDisconnected(agent)) {
+        terminate(agent, "failed", (error as Error).message);
+        agents.delete(agent.id);
+        onChange();
+      }
       throw error;
     } finally {
       signal?.removeEventListener("abort", abort);
@@ -544,7 +539,6 @@ export function createAgentManager({
     resolveModel(role, parent) {
       return childModel(settings, role, parent);
     },
-    slots,
     async start(options) {
       return spawnAgent(options);
     },
@@ -578,9 +572,30 @@ export function createAgentManager({
     async send(id, task) {
       if (typeof task !== "string" || !task.trim() || task.length > MAX_TASK) throw new Error("Invalid task.");
       const agent = get(id);
+      if (agent.status === "disconnected" || agent.status === "closed") throw new Error("Agent is stopped; resume it instead.");
       if (agent.status === "running") await command(agent, "steer", { message: task });
       else await startTurn(agent, task);
       return snapshot(agent);
+    },
+    stop(id) {
+      const agent = get(id);
+      if (agent.status === "disconnected") return;
+      if (agent.sessionFile) {
+        persisted.set(agent.id, {
+          id: agent.id,
+          role: agent.role,
+          sessionFile: agent.sessionFile,
+          projectInstructions: agent.projectInstructions ?? "",
+          model: agent.model,
+          task: agent.task,
+          createdAt: agent.createdAt,
+        });
+      }
+      terminate(agent, "disconnected");
+      agent.activity = "stopped · session available to resume";
+      agent.error = undefined;
+      persist();
+      onChange();
     },
     close(id) {
       const agent = get(id);
@@ -601,6 +616,7 @@ export function createAgentManager({
             sessionFile: agent.sessionFile,
             projectInstructions: agent.projectInstructions ?? "",
             model: agent.model,
+            task: agent.task,
             createdAt: agent.createdAt ?? new Date().toISOString(),
           });
         }

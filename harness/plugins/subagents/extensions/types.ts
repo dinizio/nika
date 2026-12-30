@@ -30,6 +30,8 @@ export interface AgentView {
   error?: string;
   result?: string;
   steps?: string[];
+  task?: string;
+  createdAt?: string;
 }
 
 export interface AgentSnapshot {
@@ -38,6 +40,8 @@ export interface AgentSnapshot {
   status: AgentStatus;
   activity: string;
   steps: string[];
+  task: string;
+  createdAt: string;
   model?: ModelRef;
   result?: string;
   error?: string;

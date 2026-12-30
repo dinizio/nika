@@ -30,6 +30,7 @@ import {
   type AgentManager,
   type SubagentPluginConfig,
 } from "./manager.ts";
+import { SubagentsPanel, type PanelAction } from "./panel.ts";
 import { ROLE_NAMES, type AgentSnapshot, type AgentView, type ModelRef } from "./types.ts";
 
 const rules = readFileSync(new URL("../rules.md", import.meta.url), "utf8");
@@ -44,7 +45,9 @@ export {
   pluginConfigPath,
   readPluginConfig,
   stateDirectory,
+  SubagentsPanel,
 };
+export type { PanelAction };
 export type { AgentSnapshot, ModelRef };
 
 function textResult<TDetails>(text: string, details: TDetails): AgentToolResult<TDetails> {
@@ -138,7 +141,7 @@ export default function (pi: ExtensionAPI): void {
   const refresh = (): void => {
     if (!ui?.hasUI) return;
     const agents = manager.list();
-    const lines = formatAgentWidget(agents, manager.slots());
+    const lines = formatAgentWidget(agents);
     if (ui.mode === "tui" && lines) ui.ui.setWidget("subagents", (_tui, theme) => widgetView(lines, theme));
     else ui.ui.setWidget("subagents", lines);
     const running = agents.filter(agent => agent.status === "running" || agent.status === "starting");
@@ -174,56 +177,61 @@ export default function (pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("subagents", {
-    description: "Show active subagents, the model each one is using, and what it is doing",
+    description: "Open the subagents panel with active agents, history, reports and controls",
     handler: async (_args, ctx) => {
       ui = ctx;
-      const agents = manager.list();
-      if (!agents.length) {
-        ctx.ui.notify("No subagents.", "info");
-        return;
-      }
       if (ctx.mode !== "tui") {
+        const agents = manager.list();
+        if (!agents.length) {
+          ctx.ui.notify("No subagents.", "info");
+          return;
+        }
         ctx.ui.notify(agents.map(formatAgentReport).join("\n\n"), "info");
         return;
       }
-      const labels = agents.map(agent => `${agent.id.slice(0, 8)}  ${formatAgentLine(agent)}`);
-      const choice = await ctx.ui.select("Subagents", labels);
-      const agent = agents.find(item => choice?.startsWith(item.id.slice(0, 8)));
-      if (!agent) return;
-      await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
-        let timer: NodeJS.Timeout | undefined;
-        const stop = () => {
-          if (timer) clearInterval(timer);
-          done(undefined);
-        };
-        timer = setInterval(() => tui.requestRender(), 250);
-        return {
-          render(width: number): string[] {
-            const current = manager.list().find(item => item.id === agent.id) ?? agent;
-            const lines = [
-              theme.fg("accent", `${current.role} · ${current.status}`),
-              theme.fg("muted", modelLabel(current.model)),
-              theme.fg("dim", current.id),
-              "",
-              ...(current.steps.length ? current.steps : ["No activity yet."]),
-            ];
-            if (current.result) {
-              const body = String(current.result).split("\n");
-              lines.push("", ...(body.length > 16 ? [`… ${body.length - 16} lines hidden`, ...body.slice(-16)] : body));
-            }
-            if (current.error) lines.push("", current.error);
-            lines.push("", theme.fg("dim", "escape closes"));
-            return lines.flatMap(line => String(line).split("\n")).map(line => clipLine(line, width));
-          },
-          handleInput(data: string): void {
-            if (keybindings.matches(data, "tui.select.cancel")) stop();
-          },
-          invalidate(): void {},
-          dispose(): void {
-            if (timer) clearInterval(timer);
-          },
-        };
-      });
+      while (true) {
+        const action = await ctx.ui.custom<PanelAction | undefined>((tui, theme, keybindings, done) => {
+          const panel = new SubagentsPanel({
+            tui,
+            theme,
+            keybindings,
+            done,
+            getAgents: () => manager.list(),
+            stopAgent: id => manager.stop(id),
+          });
+          const timer = setInterval(() => tui.requestRender(), 250);
+          return {
+            render: (width: number) => panel.render(width),
+            handleInput: (data: string) => panel.handleInput(data),
+            handleMouse: event => panel.handleMouse(event),
+            invalidate: () => panel.invalidate(),
+            dispose: () => clearInterval(timer),
+          };
+        }, {
+          overlay: true,
+          overlayOptions: { anchor: "center", width: "96%", maxHeight: "92%", margin: 1 },
+        });
+        if (!action) break;
+        const agent = manager.list().find(item => item.id === action.id);
+        if (!agent) continue;
+        const task = await ctx.ui.input(`Continue ${agent.role}`, "Follow-up task for this subagent");
+        if (!task?.trim()) continue;
+        const model = agent.model ?? manager.resolveModel(agent.role, ctx.model);
+        try {
+          await approveWrite(ctx, agent.role, task, undefined, model);
+          if (agent.status === "starting") {
+            ctx.ui.notify("Agent is still starting; wait before sending another task.", "warning");
+          } else if (agent.status === "running" || agent.status === "completed") {
+            await manager.send(agent.id, task);
+            ctx.ui.notify(`Sent follow-up to ${agent.role}.`, "info");
+          } else {
+            await manager.resume(agent.id, { task, cwd: ctx.cwd, model: ctx.model });
+            ctx.ui.notify(`Resumed ${agent.role}.`, "info");
+          }
+        } catch (error) {
+          ctx.ui.notify((error as Error).message, "error");
+        }
+      }
     },
   });
 

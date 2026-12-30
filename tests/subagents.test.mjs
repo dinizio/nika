@@ -40,13 +40,14 @@ test("manager runs agents in parallel, supports follow-ups, and closes them", as
   } finally { manager.closeAll(); }
 });
 
-test("manager rejects invalid input and enforces a concurrency limit", async () => {
+test("manager rejects invalid input and starts more agents than the old fixed limit", async () => {
   const manager = createAgentManager({ launch });
   const params = { role: "planner", task: "Plan", model: { provider: "mock", id: "mock" }, cwd: process.cwd() };
   try {
     await assert.rejects(manager.start({ ...params, role: "__proto__" }), /Invalid role/);
-    await Promise.all(Array.from({ length: 4 }, () => manager.start(params)));
-    await assert.rejects(manager.start(params), /limit reached/);
+    const started = await Promise.all(Array.from({ length: 8 }, () => manager.start(params)));
+    assert.equal(new Set(started.map(agent => agent.id)).size, 8);
+    assert.equal(manager.list().filter(agent => agent.status !== "disconnected").length, 8);
     assert.throws(() => manager.status("missing"), /Unknown/);
   } finally { manager.closeAll(); }
 });
@@ -79,10 +80,10 @@ process.stdin.once('data', chunk => {
     assert.equal(result.status, "completed");
     assert.ok(result.steps.some(step => step.includes("grep login")));
     assert.ok(result.steps.some(step => step.includes("auth.service.ts")));
-    const widget = formatAgentWidget([result], { limit: 4 }).join("\n");
+    const widget = formatAgentWidget([result]).join("\n");
     assert.equal(result.model.provider, "mock");
     assert.equal(result.model.id, "mock");
-    assert.match(widget, /subagents 1\/4/);
+    assert.match(widget, /subagents 1 completed/);
     assert.match(widget, /explorer/);
     assert.match(widget, /mock\/mock/);
     assert.equal(widget.split("\n").length, 2);
@@ -142,7 +143,7 @@ test("manager persists subagent sessions and resumes a saved agent", async () =>
   second.close(started.id);
 });
 
-test("saved sessions do not consume the live agent limit, and a role override selects the child model", async () => {
+test("saved sessions stay available in history, and a role override selects the child model", async () => {
   const { mkdtempSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -159,10 +160,11 @@ test("saved sessions do not consume the live agent limit, and a role override se
     stateDir,
   });
   try {
-    assert.equal(manager.slots().used, 0);
     assert.equal(manager.list().length, 4);
+    assert.equal(manager.list().filter(agent => agent.status === "disconnected").length, 4);
     manager.configure({ roles: { reviewer: { provider: "xai", model: "grok-4.7" } } });
     const started = await manager.start({ role: "reviewer", task: "Review", model: { provider: "parent", id: "parent-model" }, cwd: process.cwd() });
+    assert.equal(manager.list().length, 5);
     assert.equal(started.model.provider, "xai");
     assert.equal(started.model.id, "grok-4.7");
     assert.equal(calls[0][calls[0].indexOf("--model") + 1], "grok-4.7");
@@ -190,4 +192,71 @@ test("sandboxed subagents use bwrap with writable cwd and isolated Pi config", a
     assert.ok(calls[0].args.some(arg => arg.includes("sandbox")));
     manager.closeAll();
   } finally { manager.closeAll(); }
+});
+
+test("manager keeps all steps and the complete report without truncation", async () => {
+  const toolSteps = Array.from({ length: 30 }, (_, index) => JSON.stringify({
+    type: "tool_execution_start",
+    toolName: "read",
+    args: { path: `file-${index}.ts` },
+  }));
+  const report = `${"R".repeat(30000)}\nEND`;
+  const script = `
+process.stdin.once("data", chunk => {
+  const req = JSON.parse(String(chunk).trim());
+  process.stdout.write(JSON.stringify({type:"response",id:req.id,command:"prompt",success:true,data:{disposition:"started"}})+"\\n");
+  const steps = ${JSON.stringify(toolSteps)};
+  for (const step of steps) process.stdout.write(step + "\\n");
+  process.stdout.write(JSON.stringify({type:"message_end",message:{role:"assistant",stopReason:"stop",content:[{type:"text",text:${JSON.stringify(report)}}]}})+"\\n");
+  process.stdout.write(JSON.stringify({type:"agent_settled",aborted:false})+"\\n");
+});`;
+  const manager = createAgentManager({ launch: (_command, _args, options) => spawn(process.execPath, ["-e", script], options) });
+  try {
+    const started = await manager.start({ role: "explorer", task: "Find login", model: { provider: "mock", id: "mock" }, cwd: process.cwd() });
+    const result = await wait(manager, started.id);
+    assert.equal(result.status, "completed");
+    assert.equal(result.steps.length, 32);
+    assert.ok(result.steps.some(step => step.includes("file-29.ts")));
+    assert.equal(result.result, report);
+    assert.equal(result.result.includes("[Report truncated.]"), false);
+  } finally { manager.closeAll(); }
+});
+
+test("manager stop keeps the agent in history and resume revives it", async () => {
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const stateDir = mkdtempSync(join(tmpdir(), "subagents-stop-"));
+  const sessionFile = join(stateDir, "session.jsonl");
+  writeFileSync(sessionFile, "{}\n");
+  const script = `
+  let turns=0;
+  process.stdin.on('data', chunk => {
+    for (const line of String(chunk).split('\\n').filter(Boolean)) {
+      const req=JSON.parse(line);
+      if (req.type === 'get_state') { process.stdout.write(JSON.stringify({type:'response',id:req.id,command:'get_state',success:true,data:{sessionFile:process.env.TEST_SESSION_FILE}})+'\\n'); continue; }
+      process.stdout.write(JSON.stringify({type:'response',id:req.id,command:req.type,success:true,data:{disposition:'started'}})+'\\n');
+      setTimeout(()=>{ turns++; process.stdout.write(JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Saved '+turns}]}})+'\\n'); process.stdout.write(JSON.stringify({type:'agent_settled',aborted:false})+'\\n'); },20);
+    }
+  });`;
+  const launch = (_command, _args, options) => spawn(process.execPath, ["-e", script], { ...options, env: { ...process.env, TEST_SESSION_FILE: sessionFile } });
+  const manager = createAgentManager({ launch, stateDir });
+  try {
+    const started = await manager.start({ role: "planner", task: "Plan the work", model: { provider: "mock", id: "mock" }, cwd: process.cwd() });
+    assert.equal((await wait(manager, started.id)).status, "completed");
+    manager.stop(started.id);
+    const stopped = manager.status(started.id);
+    assert.equal(stopped.status, "disconnected");
+    assert.equal(stopped.result, "Saved 1");
+    assert.equal(stopped.task, "Plan the work");
+    assert.ok(manager.list().some(agent => agent.id === started.id));
+    const registry = JSON.parse(readFileSync(join(stateDir, "agents.json"), "utf8"));
+    assert.ok(registry.agents.some(record => record.id === started.id && record.task === "Plan the work"));
+    const reloaded = createAgentManager({ launch, stateDir });
+    assert.equal(reloaded.status(started.id).status, "disconnected");
+    assert.equal(reloaded.status(started.id).task, "Plan the work");
+    await reloaded.resume(started.id, { task: "Continue", cwd: process.cwd(), model: { provider: "mock", id: "mock" } });
+    assert.equal((await wait(reloaded, started.id)).status, "completed");
+    reloaded.closeAll();
+  } finally { manager.closeAll(); rmSync(stateDir, { recursive: true, force: true }); }
 });
