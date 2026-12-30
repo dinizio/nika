@@ -81,11 +81,15 @@ test("parent Pi widget shows each subagent tool step", { timeout: 45000 }, async
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     const widgets = events.filter(event => event.type === "extension_ui_request" && event.method === "setWidget" && event.widgetKey === "subagents");
-    const text = (widgets.at(-1)?.widgetLines ?? []).join("\n");
+    const texts = widgets.map(widget => (widget.widgetLines ?? []).join("\n"));
+    const text = texts.at(-1) ?? "";
     assert.equal(events.some(event => event.type === "agent_settled"), true, stderr);
+    assert.ok(texts.some(item => /grep login/.test(item)), text);
+    assert.ok(texts.some(item => /auth\.service\.ts/.test(item)), text);
     assert.match(text, /explorer/);
-    assert.match(text, /grep login/);
-    assert.match(text, /auth\.service\.ts/);
+    assert.match(text, /mock\/mock/);
+    assert.match(text, /agents \d+\/\d+/);
+    assert.ok(text.split("\n").length <= 3, text);
   } finally {
     if (child && child.exitCode === null) {
       const closed = new Promise(resolve => child.once("close", resolve));
