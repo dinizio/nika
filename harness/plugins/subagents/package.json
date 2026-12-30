@@ -9,11 +9,17 @@
   "pi": {
     "extensions": [
       "./extensions/subagents.ts"
+    ],
+    "skills": [
+      "./skills"
     ]
   },
   "harness": {
     "id": "subagents",
     "resources": {
+      "skills": [
+        "subagent-lifecycle"
+      ],
       "agents": [
         "coordinator",
         "analyst",

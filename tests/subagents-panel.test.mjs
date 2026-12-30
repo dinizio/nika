@@ -103,6 +103,18 @@ test("panel detail wraps long text to the available width instead of clipping it
   assert.ok(plain(lines).includes("END"));
 });
 
+test("active detail follows live output and allows scrolling back", () => {
+  const agents = [{ id: "r1", role: "reviewer", status: "running", task: "Review", result: Array.from({ length: 40 }, (_, i) => `line-${i}`).join("\n") }];
+  const { panel } = makePanel(agents);
+  panel.handleInput("enter");
+  assert.match(plain(panel.render(80)), /line-39/);
+  panel.handleInput("up");
+  agents[0].result += "\nnewest-line";
+  assert.doesNotMatch(plain(panel.render(80)), /newest-line/);
+  panel.handleInput("\x1b[F");
+  assert.match(plain(panel.render(80)), /newest-line/);
+});
+
 test("panel stops a running agent and reuses an existing agent", () => {
   const agents = [{ id: "r1", role: "reviewer", status: "running", model: { provider: "mock", id: "mock" }, task: "Review" }];
   const { panel, stopped, actions } = makePanel(agents);
@@ -111,4 +123,6 @@ test("panel stops a running agent and reuses an existing agent", () => {
   assert.deepEqual(stopped, ["r1"]);
   panel.handleInput("r");
   assert.deepEqual(actions, [{ type: "reuse", id: "r1" }]);
+  panel.handleInput("d");
+  assert.deepEqual(actions[1], { type: "forget", id: "r1" });
 });

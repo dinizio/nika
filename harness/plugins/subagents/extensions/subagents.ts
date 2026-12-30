@@ -9,6 +9,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
+import { pluginConfigPath, readPluginConfig, stateDirectory, type SubagentPluginConfig } from "./config.ts";
 import {
   clipLine,
   clipText,
@@ -23,12 +24,9 @@ import {
 import {
   createAgentManager,
   MAX_TASK,
-  pluginConfigPath,
-  readPluginConfig,
   roles,
-  stateDirectory,
   type AgentManager,
-  type SubagentPluginConfig,
+  type Access,
 } from "./manager.ts";
 import { SubagentsPanel, type PanelAction } from "./panel.ts";
 import { ROLE_NAMES, type AgentSnapshot, type AgentView, type ModelRef } from "./types.ts";
@@ -120,12 +118,13 @@ async function approveWrite(
   task: string,
   signal: AbortSignal | undefined,
   model: ModelRef | undefined,
+  access: Access,
 ): Promise<void> {
-  if (!["implementer", "developer", "tester", "researcher"].includes(role)) return;
+  if (access === "read") return;
   if (!ctx.hasUI) throw new Error("Shell-capable delegation requires interactive user approval.");
   const approved = await ctx.ui.confirm(
     `Allow ${role} subagent?`,
-    `Model: ${modelLabel(model)}\nThe agent can execute commands and change files in ${ctx.cwd}. It is not sandboxed.\n\nTask: ${clipText(task, 240)}`,
+    `Model: ${modelLabel(model)}\nThe agent can execute commands and change files in ${ctx.cwd}. Sandboxing depends on platform and configuration.\n\nTask: ${clipText(task, 240)}`,
   );
   if (!approved || signal?.aborted) throw new Error("Shell-capable delegation was not approved.");
 }
@@ -214,11 +213,23 @@ export default function (pi: ExtensionAPI): void {
         if (!action) break;
         const agent = manager.list().find(item => item.id === action.id);
         if (!agent) continue;
+        if (action.type === "forget") {
+          const confirmed = await ctx.ui.confirm(`Forget ${agent.role}?`, "This stops the agent and removes it from the subagent list. Its Pi session file is retained.");
+          if (confirmed) {
+            try {
+              manager.close(agent.id);
+              ctx.ui.notify(`Forgot ${agent.role}.`, "info");
+            } catch (error) {
+              ctx.ui.notify((error as Error).message, "error");
+            }
+          }
+          continue;
+        }
         const task = await ctx.ui.input(`Continue ${agent.role}`, "Follow-up task for this subagent");
         if (!task?.trim()) continue;
         const model = agent.model ?? manager.resolveModel(agent.role, ctx.model);
         try {
-          await approveWrite(ctx, agent.role, task, undefined, model);
+          await approveWrite(ctx, agent.role, task, undefined, model, manager.resolveAccess(agent.role));
           if (agent.status === "starting") {
             ctx.ui.notify("Agent is still starting; wait before sending another task.", "warning");
           } else if (agent.status === "running" || agent.status === "completed") {
@@ -246,7 +257,7 @@ export default function (pi: ExtensionAPI): void {
       ui = ctx;
       if (signal?.aborted) throw new Error("Delegation cancelled.");
       const model = manager.resolveModel(params.role, ctx.model);
-      await approveWrite(ctx, params.role, params.task, signal, model);
+      await approveWrite(ctx, params.role, params.task, signal, model, manager.resolveAccess(params.role));
       if (signal?.aborted) throw new Error("Delegation cancelled.");
       const projectRules: RulesRequest = {};
       pi.events?.emit("rules:request", projectRules);
@@ -288,7 +299,7 @@ export default function (pi: ExtensionAPI): void {
     async execute(_id, params, signal, _update, ctx) {
       ui = ctx;
       const current = manager.status(params.id);
-      await approveWrite(ctx, current.role, params.task, signal, current.model);
+      await approveWrite(ctx, current.role, params.task, signal, current.model, manager.resolveAccess(current.role));
       if (signal?.aborted) throw new Error("Delegation cancelled.");
       const info = await manager.send(params.id, params.task);
       return textResult(formatAgentReport(info), info);
@@ -306,7 +317,7 @@ export default function (pi: ExtensionAPI): void {
       ui = ctx;
       const current = manager.status(params.id);
       const model = manager.resolveModel(current.role, ctx.model);
-      await approveWrite(ctx, current.role, params.task, signal, model);
+      await approveWrite(ctx, current.role, params.task, signal, model, manager.resolveAccess(current.role));
       if (signal?.aborted) throw new Error("Delegation cancelled.");
       const info = await manager.resume(params.id, { task: params.task, cwd: ctx.cwd, model: ctx.model, signal });
       return textResult(formatAgentReport(info), info);
@@ -344,7 +355,7 @@ export default function (pi: ExtensionAPI): void {
   pi.registerTool<typeof closeParameters, undefined>({
     name: "close_agent",
     label: "Close a Pi subagent",
-    description: "Stop and remove a subagent, including a running one.",
+    description: "Stop and forget a subagent, including a running one. Its Pi session file is retained.",
     parameters: closeParameters,
     renderCall: renderCall("close"),
     renderResult,
