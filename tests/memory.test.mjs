@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import extension, { addMemory, deleteMemory, listMemories, memoryDirectory, memoryScore, searchMemories, selectMemories } from "../harness/plugins/memory/extensions/memory.js";
+import extension, { addMemory, deleteMemory, listMemories, memoryDirectory, memoryScore, searchMemories, selectMemories } from "../harness/plugins/memory/extensions/memory.ts";
 
 async function withState(fn) {
   const state = await mkdtemp(join(tmpdir(), "memory-test-"));
@@ -93,7 +93,7 @@ test("extension registers commands and injects saved memory", () => withState(as
 }));
 
 test("memories can be searched and have their priority changed", () => withState(async env => {
-  const { setMemoryPriority, searchMemories } = await import("../harness/plugins/memory/extensions/memory.js");
+  const { setMemoryPriority, searchMemories } = await import("../harness/plugins/memory/extensions/memory.ts");
   const item = await addMemory("/project/a", "global", "Prefer concise technical writing", env);
   assert.equal(searchMemories([item], "writing").length, 1);
   assert.equal(searchMemories([item], "database").length, 0);

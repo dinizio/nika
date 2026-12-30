@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compareLearning, learningFile, registerVerifiers } from "../harness/plugins/verification/extensions/verification.js";
+import { compareLearning, learningFile, registerVerifiers } from "../harness/plugins/verification/extensions/verification.ts";
 
 function setup(exec) {
   const tools = {}, calls = [];

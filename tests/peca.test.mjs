@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import peca, { requestsReview } from "../harness/plugins/peca/extensions/peca.js";
+import peca, { requestsReview } from "../harness/plugins/peca/extensions/peca.ts";
 
 test("PECA supplies the lifecycle and evidence-based learning policy", async () => {
   const handlers = {};

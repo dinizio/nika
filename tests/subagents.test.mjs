@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import subagents, { createAgentManager, formatAgentWidget } from "../harness/plugins/subagents/extensions/subagents.js";
+import subagents, { createAgentManager, formatAgentWidget } from "../harness/plugins/subagents/extensions/subagents.ts";
 
 const mockChild = `
 let buffer=''; let turns=0;
@@ -82,7 +82,7 @@ process.stdin.once('data', chunk => {
     const widget = formatAgentWidget([result], { limit: 4 }).join("\n");
     assert.equal(result.model.provider, "mock");
     assert.equal(result.model.id, "mock");
-    assert.match(widget, /agents 1\/4/);
+    assert.match(widget, /subagents 1\/4/);
     assert.match(widget, /explorer/);
     assert.match(widget, /mock\/mock/);
     assert.equal(widget.split("\n").length, 2);

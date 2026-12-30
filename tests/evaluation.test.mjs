@@ -16,8 +16,8 @@ test("evaluation pairs control and PECA, reverses order, and isolates state", as
   assert.deepEqual(result.runs.map(run => run.variant), ["control", "peca", "peca", "control"]);
   assert.ok(result.runs.every(run => run.passed && run.tokens === 12));
   assert.ok(calls.every(call => call.command === "pi" && call.args.includes("--no-tools") && call.options.env.XDG_STATE_HOME.startsWith(call.options.cwd)));
-  assert.equal(calls[0].args.some(arg => arg.endsWith("peca/extensions/peca.js")), false);
-  assert.equal(calls[1].args.some(arg => arg.endsWith("peca/extensions/peca.js")), true);
+  assert.equal(calls[0].args.some(arg => arg.endsWith("peca/extensions/peca.ts")), false);
+  assert.equal(calls[1].args.some(arg => arg.endsWith("peca/extensions/peca.ts")), true);
 });
 
 test("evaluation reports incomplete and malformed runs without marking them passed", async () => {

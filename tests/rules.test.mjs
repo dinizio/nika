@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import rules, { applicableRules, globToRegExp, readProjectRules } from "../harness/plugins/rules/extensions/rules.js";
+import rules, { applicableRules, globToRegExp, readProjectRules } from "../harness/plugins/rules/extensions/rules.ts";
 
 function withProject(run) {
   const cwd = mkdtempSync(join(tmpdir(), "rules-test-"));

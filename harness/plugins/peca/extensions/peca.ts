@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const policy = readFileSync(new URL("../policy.md", import.meta.url), "utf8");
 
@@ -10,14 +11,14 @@ const reviewInstruction = [
   "If a known error has genuinely recurred, investigate whether the relevant memory was retrieved, accurate, applied, or contradicted, and whether the check was sufficient; a duplicate lesson alone does not prove recurrence. If no useful lesson exists, do not call the tool. Do not invent evidence, claim independent validation that did not occur, or claim a memory was saved without confirmation. Produce a complete final answer to the user, preserving the substance of your previous answer and correcting it if necessary.",
 ].join(" ");
 
-export function requestsReview(prompt = "") {
+export function requestsReview(prompt = ""): boolean {
   const text = String(prompt);
   return /\b(wrong|incorrect|mistake|correction|feedback|remember|review|verify|corrige|corregir|incorrect[oa]|error|equivocaste|correcci[oó]n|recuerda|revisa|verifica|est[aá] mal)\b/i.test(text)
     || /\b(not what i (asked|meant|wanted)|you forgot|should have|should be|next time|from now on|stop doing|don't do|do not do|instead of|that's not right|that is not right|no, (that|this|it)|no, |no,)\b/i.test(text)
     || /\b(no es lo que|te olvidaste|debiste|deber[ií]a|la pr[oó]xima vez|de ahora en adelante|no hagas|en vez de|en lugar de|eso no es|as[ií] no|no, )\b/i.test(text);
 }
 
-export default function (pi) {
+export default function (pi: ExtensionAPI): void {
   let reviewPending = false;
   let successfulRun = false;
   let needsReview = false;
@@ -29,23 +30,29 @@ export default function (pi) {
     needsReview = event.messageType === "user" && requestsReview(event.prompt);
   });
 
-  pi.on("tool_execution_end", async () => { needsReview = true; });
+  pi.on("tool_execution_end", async () => {
+    needsReview = true;
+  });
 
   pi.on("agent_end", async event => {
     const lastAssistant = [...event.messages].reverse().find(message => message.role === "assistant");
-    successfulRun = Boolean(lastAssistant && lastAssistant.stopReason !== "error" && lastAssistant.stopReason !== "aborted");
+    const stopReason = lastAssistant && lastAssistant.role === "assistant" ? lastAssistant.stopReason : undefined;
+    successfulRun = Boolean(lastAssistant && stopReason !== "error" && stopReason !== "aborted");
   });
 
   pi.on("agent_before_settle", async event => {
     if (!reviewPending || !successfulRun || !needsReview) return;
     reviewPending = false;
     return {
-      entries: [...event.entries, {
-        type: "custom_message",
-        customType: "peca-review",
-        content: reviewInstruction,
-        display: false,
-      }],
+      entries: [
+        ...event.entries,
+        {
+          type: "custom_message",
+          customType: "peca-review",
+          content: reviewInstruction,
+          display: false,
+        },
+      ],
       continue: true,
     };
   });

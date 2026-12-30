@@ -55,7 +55,7 @@ test("parent Pi widget shows each subagent tool step", { timeout: 45000 }, async
     child = spawn("pi", [
       "--mode", "rpc", "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates",
       "--agent-dir", agentDir, "--provider", "mock", "--model", "mock",
-      "-e", resolve("harness/plugins/subagents/extensions/subagents.js"),
+      "-e", resolve("harness/plugins/subagents/extensions/subagents.ts"),
     ], {
       cwd: project,
       env: { ...process.env, HOME: dir, PI_CODING_AGENT_DIR: agentDir, XDG_STATE_HOME: join(dir, "state") },
@@ -88,7 +88,7 @@ test("parent Pi widget shows each subagent tool step", { timeout: 45000 }, async
     assert.ok(texts.some(item => /auth\.service\.ts/.test(item)), text);
     assert.match(text, /explorer/);
     assert.match(text, /mock\/mock/);
-    assert.match(text, /agents \d+\/\d+/);
+    assert.match(text, /subagents \d+\/\d+/);
     assert.ok(text.split("\n").length <= 3, text);
   } finally {
     if (child && child.exitCode === null) {

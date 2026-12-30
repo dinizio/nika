@@ -3,9 +3,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { registerVerifiers } from "../../harness/plugins/verification/extensions/verification.js";
-import { listMemories, selectMemories } from "../../harness/plugins/memory/extensions/memory.js";
-import rulesExtension from "../../harness/plugins/rules/extensions/rules.js";
+import { registerVerifiers } from "../../harness/plugins/verification/extensions/verification.ts";
+import { listMemories, selectMemories } from "../../harness/plugins/memory/extensions/memory.ts";
+import rulesExtension from "../../harness/plugins/rules/extensions/rules.ts";
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
