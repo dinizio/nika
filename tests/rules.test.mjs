@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import rules, { applicableRules, globToRegExp, readProjectRules } from "../harness/plugins/rules/extensions/rules.js";
+import rules, { applicableRules, globToRegExp, readProjectRules } from "../harness/plugins/rules/extensions/rules.ts";
 
 function withProject(run) {
   const cwd = mkdtempSync(join(tmpdir(), "rules-test-"));
@@ -32,6 +32,14 @@ test("conditional .mdc rules match globs and manual mentions; symlinks are rejec
   rmSync(join(cwd, ".pi/rules/frontend.mdc"));
   symlinkSync("/etc/passwd", join(cwd, ".pi/rules/link.md"));
   assert.throws(() => readProjectRules(cwd), /Symbolic links/);
+}));
+
+test("cached rule parsing follows file changes", () => withProject(cwd => {
+  const file = join(cwd, ".pi/rules/general.md");
+  writeFileSync(file, "First version.\n");
+  assert.match(readProjectRules(cwd).rules[0].text, /First version/);
+  writeFileSync(file, "Second version.\n");
+  assert.match(readProjectRules(cwd).rules[0].text, /Second version/);
 }));
 
 test("trusted project rules are injected and untrusted rules block agent tools", async () => {

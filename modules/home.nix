@@ -34,6 +34,11 @@ in
         command = lib.mkOption { type = lib.types.str; description = "Absolute executable path in the Nix store."; };
         args = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
         timeout = lib.mkOption { type = lib.types.ints.between 1 120; default = 30; };
+        parallel = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Run this verifier concurrently with other parallel verifiers of the same suite. Enable only when the command is safe to run at the same time as the others.";
+        };
       };
     });
   };
@@ -61,7 +66,9 @@ in
       };
     };
 
-    home.file = lib.genAttrs (map (name: ".pi/agent/skills/${name}") skillNames)
+    # Global skills live in ~/.agents/skills so that Pi and any other client
+    # that follows the Agent Skills specification discover the same files.
+    home.file = lib.genAttrs (map (name: ".agents/skills/${name}") skillNames)
       (path: { source = skillRoot + "/${builtins.baseNameOf path}"; })
       // {
         ".config/harness/plugins.json".source = pkgs.writeText "harness-plugins.json" (builtins.toJSON config.harness.settings);

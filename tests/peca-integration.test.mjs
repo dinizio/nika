@@ -25,7 +25,7 @@ test("Pi runs the PECA review once before settling", { timeout: 30000 }, async (
     const agent = join(dir, "agent");
     await mkdir(agent);
     await writeFile(join(agent, "models.json"), JSON.stringify({ providers: { mock: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: "openai-completions", apiKey: "local-test", models: [{ id: "mock" }] } } }));
-    const args = ["--agent-dir", agent, "--provider", "mock", "--model", "mock", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp", "-e", resolve("harness/plugins/memory/extensions/memory.js"), "-e", resolve("harness/plugins/peca/extensions/peca.js"), "-p", "Your previous answer was wrong. Correct it."];
+    const args = ["--agent-dir", agent, "--provider", "mock", "--model", "mock", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp", "-e", resolve("harness/plugins/memory/extensions/memory.ts"), "-e", resolve("harness/plugins/peca/extensions/peca.ts"), "-p", "Your previous answer was wrong. Correct it."];
     const child = spawn("pi", args, { env: { ...process.env, HOME: dir, XDG_STATE_HOME: join(dir, "state") }, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });

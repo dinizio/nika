@@ -8,7 +8,7 @@
   ],
   "pi": {
     "extensions": [
-      "./extensions/verification.js"
+      "./extensions/verification.ts"
     ]
   },
   "harness": {

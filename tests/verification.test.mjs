@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compareLearning, registerVerifiers } from "../harness/plugins/verification/extensions/verification.js";
+import { compareLearning, learningFile, registerVerifiers } from "../harness/plugins/verification/extensions/verification.ts";
 
 function setup(exec) {
   const tools = {}, calls = [];
@@ -15,6 +15,61 @@ function setup(exec) {
   }, process.env);
   return { tools, calls };
 }
+
+test("parallel verifiers run concurrently while serial verifiers keep their order", async () => {
+  const state = mkdtempSync(join(tmpdir(), "parallel-test-"));
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = state;
+  try {
+    const tools = {};
+    const spans = {};
+    const pi = {
+      registerTool: value => { tools[value.name] = value; },
+      exec: async (command) => {
+        const name = command.split("/").at(-1);
+        const start = Date.now();
+        await new Promise(resolve => setTimeout(resolve, 50));
+        const end = Date.now();
+        if (!spans[name]) spans[name] = { start, end };
+        return { code: 0, stdout: "ok", stderr: "" };
+      },
+    };
+    registerVerifiers(pi, {
+      a: { command: "/nix/store/example/a", args: [], timeout: 5, parallel: true },
+      b: { command: "/nix/store/example/b", args: [], timeout: 5, parallel: true },
+      c: { command: "/nix/store/example/c", args: [], timeout: 5 },
+    }, process.env);
+    const params = { lesson: "parallel", original: ["a", "b", "c"], regression: [], newCases: ["a"] };
+    await tools.learning_baseline.execute("1", params, undefined, undefined, { cwd: "/tmp" });
+    assert.ok(spans.a.start < spans.b.end && spans.b.start < spans.a.end, "expected parallel verifiers to overlap");
+    assert.ok(spans.c.end <= spans.a.start, "expected the serial verifier to finish before the parallel batch starts");
+    const stored = JSON.parse(readFileSync(learningFile("parallel", "/tmp"), "utf8"));
+    assert.deepEqual(Object.keys(stored.results.original), ["a", "b", "c"]);
+    assert.equal(stored.results.original.a.passed, true);
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
+    rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("a failing parallel verifier surfaces its error without leaving the batch hanging", async () => {
+  const tools = {};
+  const pi = {
+    registerTool: value => { tools[value.name] = value; },
+    exec: async (command) => {
+      if (command.endsWith("/bad")) throw new Error("command exploded");
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+  registerVerifiers(pi, {
+    good: { command: "/nix/store/example/good", args: [], timeout: 5, parallel: true },
+    bad: { command: "/nix/store/example/bad", args: [], timeout: 5, parallel: true },
+  }, process.env);
+  await assert.rejects(
+    tools.learning_baseline.execute("1", { lesson: "boom", original: ["good", "bad"], regression: [], newCases: ["good"] }, undefined, undefined, { cwd: "/tmp" }),
+    /command exploded/,
+  );
+});
 
 test("verifiers run only fixed configured commands and report actual results", async () => {
   const { tools, calls } = setup(() => ({ code: 0, stdout: "ok", stderr: "" }));
