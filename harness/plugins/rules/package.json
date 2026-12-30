@@ -3,8 +3,30 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "keywords": ["pi-package"],
+  "keywords": [
+    "pi-package"
+  ],
   "pi": {
-    "extensions": ["./extensions/rules.js"]
+    "extensions": [
+      "./extensions/rules.js"
+    ]
+  },
+  "harness": {
+    "id": "rules",
+    "resources": {
+      "rules": [
+        ".pi/rules/*.md",
+        ".pi/rules/*.mdc"
+      ],
+      "commands": [
+        "propose_project_rule",
+        "rules"
+      ],
+      "hooks": [
+        "before_agent_start",
+        "tool_call",
+        "context"
+      ]
+    }
   }
 }

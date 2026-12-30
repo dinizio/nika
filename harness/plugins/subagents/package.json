@@ -3,8 +3,43 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "keywords": ["pi-package"],
+  "keywords": [
+    "pi-package"
+  ],
   "pi": {
-    "extensions": ["./extensions/subagents.js"]
+    "extensions": [
+      "./extensions/subagents.js"
+    ]
+  },
+  "harness": {
+    "id": "subagents",
+    "resources": {
+      "agents": [
+        "coordinator",
+        "analyst",
+        "architect",
+        "designer",
+        "developer",
+        "explorer",
+        "researcher",
+        "tester",
+        "reviewer",
+        "planner",
+        "implementer"
+      ],
+      "commands": [
+        "spawn_agent",
+        "agent_status",
+        "send_agent",
+        "wait_agent",
+        "resume_agent",
+        "close_agent"
+      ],
+      "hooks": [
+        "before_agent_start",
+        "session_start",
+        "session_shutdown"
+      ]
+    }
   }
 }

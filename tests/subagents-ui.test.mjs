@@ -47,15 +47,17 @@ test("parent Pi widget shows each subagent tool step", { timeout: 45000 }, async
   try {
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     const agentDir = join(dir, "agent");
+    const project = join(dir, "project");
     await mkdir(agentDir);
-    await writeFile(join(dir, "auth.service.ts"), "export function login() {}\n");
+    await mkdir(project);
+    await writeFile(join(project, "auth.service.ts"), "export function login() {}\n");
     await writeFile(join(agentDir, "models.json"), JSON.stringify({ providers: { mock: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: "openai-completions", apiKey: "local-test", models: [{ id: "mock" }] } } }));
     child = spawn("pi", [
       "--mode", "rpc", "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates",
       "--agent-dir", agentDir, "--provider", "mock", "--model", "mock",
       "-e", resolve("harness/plugins/subagents/extensions/subagents.js"),
     ], {
-      cwd: dir,
+      cwd: project,
       env: { ...process.env, HOME: dir, PI_CODING_AGENT_DIR: agentDir, XDG_STATE_HOME: join(dir, "state") },
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -85,7 +87,11 @@ test("parent Pi widget shows each subagent tool step", { timeout: 45000 }, async
     assert.match(text, /grep login/);
     assert.match(text, /auth\.service\.ts/);
   } finally {
-    child?.kill("SIGTERM");
+    if (child && child.exitCode === null) {
+      const closed = new Promise(resolve => child.once("close", resolve));
+      child.kill("SIGTERM");
+      await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 2000))]);
+    }
     await new Promise(resolve => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
   }

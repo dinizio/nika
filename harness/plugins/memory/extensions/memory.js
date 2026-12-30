@@ -49,6 +49,25 @@ export async function deleteMemory(cwd, scope, id, env) {
   await unlink(join(memoryDirectory(cwd, scope, env), `${id}.json`));
 }
 
+export async function setMemoryPriority(cwd, scope, id, priority, env) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) throw new Error("Invalid ID: use the full ID shown by /memories.");
+  if (!Number.isInteger(priority) || priority < 1 || priority > 5) throw new Error("Priority must be an integer from 1 to 5.");
+  const dir = memoryDirectory(cwd, scope, env);
+  const path = join(dir, `${id}.json`);
+  const item = JSON.parse(await readFile(path, "utf8"));
+  if (item.id !== id) throw new Error("Invalid memory ID.");
+  item.priority = priority;
+  item.updatedAt = new Date().toISOString();
+  await writeFile(path, JSON.stringify(item, null, 2) + "\n", { mode: 0o600 });
+  return item;
+}
+
+export function searchMemories(items, query = "") {
+  const terms = query.toLocaleLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
+  if (!terms.length) return items;
+  return items.filter(item => terms.some(term => item.text.toLocaleLowerCase().includes(term)));
+}
+
 export function memoryScore(item, query = "") {
   const words = text => new Set((text.toLocaleLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []));
   const queryWords = words(query);
@@ -115,13 +134,26 @@ export default function (pi) {
     },
   });
   pi.registerCommand("memories", {
-    description: "List global and current-directory memories",
-    handler: async (_args, ctx) => {
+    description: "List or search memories: /memories [query]",
+    handler: async (args, ctx) => {
       try {
         const entries = await Promise.all([listMemories(ctx.cwd, "global"), listMemories(ctx.cwd, "project")]);
-        const lines = entries.flatMap((items, i) => items.map(item => `[${i ? "project" : "global"}] ${item.id} (${item.priority}/5): ${item.text}`));
-        ctx.ui.notify(lines.join("\n") || "No memories saved.", "info");
+        const query = args.trim();
+        const toLine = (item, i) => `[${i ? "project" : "global"}] ${item.id} (${item.priority}/5): ${item.text}`;
+        const lines = entries.flatMap((items, i) => (query ? searchMemories(items, query) : items).map(item => toLine(item, i)));
+        ctx.ui.notify(lines.join("\n") || (query ? "No matching memories." : "No memories saved."), "info");
       } catch (error) { ctx.ui.notify(`Could not read memories: ${error.message}`, "error"); }
+    },
+  });
+  pi.registerCommand("priority", {
+    description: "Set memory priority: /priority global <full ID> <1-5>",
+    handler: async (args, ctx) => {
+      try {
+        const match = args.trim().match(/^(global|project)\s+([0-9a-f-]{36})\s+([1-5])$/);
+        if (!match) throw new Error("Use: global|project <full ID> <1-5>");
+        const item = await setMemoryPriority(ctx.cwd, match[1], match[2], Number(match[3]));
+        ctx.ui.notify(`Memory priority updated to ${item.priority}/5.`, "info");
+      } catch (error) { ctx.ui.notify(`Could not update priority: ${error.message}`, "error"); }
     },
   });
   pi.registerCommand("forget", {

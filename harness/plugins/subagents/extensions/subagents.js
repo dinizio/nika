@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 
 const rules = readFileSync(new URL("../rules.md", import.meta.url), "utf8");
 const roles = Object.fromEntries(["coordinator", "analyst", "architect", "designer", "developer", "explorer", "researcher", "tester", "reviewer", "planner", "implementer"].map(name => [
@@ -9,9 +11,31 @@ const roles = Object.fromEntries(["coordinator", "analyst", "architect", "design
 const MAX_TASK = 12000;
 const MAX_RESULT = 24000;
 const MAX_LINE = 2 * 1024 * 1024;
-const MAX_AGENTS = 4;
+const DEFAULT_MAX_AGENTS = 4;
 const MAX_STEPS = 24;
-const RUN_TIMEOUT = 180000;
+const DEFAULT_RUN_TIMEOUT = 180000;
+const TOOL_SETS = {
+  read: ["read", "grep", "find", "ls"],
+  shell: ["read", "bash", "grep", "find", "ls"],
+  write: ["read", "bash", "edit", "write", "grep", "find", "ls"],
+};
+
+export function pluginConfigPath(env = process.env) {
+  const base = env.XDG_CONFIG_HOME?.startsWith("/") ? env.XDG_CONFIG_HOME : join(homedir(), ".config");
+  return join(base, "harness", "plugins.json");
+}
+
+export function readPluginConfig(env = process.env) {
+  const path = pluginConfigPath(env);
+  if (!existsSync(path)) return {};
+  try { const value = JSON.parse(readFileSync(path, "utf8")); return value && typeof value === "object" ? value : {}; }
+  catch { return {}; }
+}
+
+export function stateDirectory(env = process.env) {
+  const base = env.XDG_STATE_HOME?.startsWith("/") ? env.XDG_STATE_HOME : join(homedir(), ".local", "state");
+  return join(base, "harness", "subagents");
+}
 const RPC_TIMEOUT = 15000;
 
 const textResult = (text, details = {}) => ({ content: [{ type: "text", text }], details });
@@ -64,8 +88,51 @@ export function formatAgentReport(agent) {
   return lines.join("\n");
 }
 
-export function createAgentManager({ launch = spawn, onUsage = () => {}, onChange = () => {}, runTimeout = RUN_TIMEOUT } = {}) {
+export function createAgentManager({ launch = spawn, onUsage = () => {}, onChange = () => {}, stateDir = null, runTimeout = DEFAULT_RUN_TIMEOUT } = {}) {
   const agents = new Map();
+  const settings = { maxAgents: DEFAULT_MAX_AGENTS, runTimeout, roles: {}, sandbox: false };
+  const registryFile = stateDir ? join(stateDir, "agents.json") : null;
+  function persist() {
+    if (!registryFile) return;
+    const records = [...agents.values()].filter(agent => agent.sessionFile).map(agent => ({
+      id: agent.id, role: agent.role, sessionFile: agent.sessionFile, projectInstructions: agent.projectInstructions,
+      model: agent.model, createdAt: agent.createdAt,
+    }));
+    for (const [id, record] of persisted) if (!records.some(item => item.id === id)) records.push(record);
+    if (!records.length && !existsSync(registryFile)) return;
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const temp = `${registryFile}.${process.pid}.tmp`;
+    writeFileSync(temp, JSON.stringify({ version: 1, agents: records }, null, 2), { mode: 0o600 });
+    renameSync(temp, registryFile);
+  }
+  const persisted = new Map();
+  function loadPersisted() {
+    if (!registryFile || !existsSync(registryFile)) return;
+    try {
+      const data = JSON.parse(readFileSync(registryFile, "utf8"));
+      if (data.version !== 1 || !Array.isArray(data.agents)) return;
+      for (const record of data.agents.slice(-50)) {
+        if (!record || typeof record.id !== "string" || !Object.hasOwn(roles, record.role) || typeof record.sessionFile !== "string" || !existsSync(record.sessionFile)) continue;
+        persisted.set(record.id, record);
+        if (!agents.has(record.id)) agents.set(record.id, { ...record, status: "disconnected", pending: new Map(), steps: [], result: "", activity: "session available for resume" });
+      }
+    } catch { /* Ignore a corrupt registry; do not delete it. */ }
+  }
+  loadPersisted();
+  function configure(config = {}) {
+    if (Number.isInteger(config.maxAgents) && config.maxAgents >= 1 && config.maxAgents <= 16) settings.maxAgents = config.maxAgents;
+    if (Number.isInteger(config.runTimeoutMs) && config.runTimeoutMs >= 1000 && config.runTimeoutMs <= 3600000) settings.runTimeout = config.runTimeoutMs;
+    if (typeof config.sandbox === "boolean") settings.sandbox = config.sandbox;
+    if (config.roles && typeof config.roles === "object") {
+      for (const [role, value] of Object.entries(config.roles)) {
+        if (!Object.hasOwn(roles, role) || !value || typeof value !== "object") continue;
+        const checked = {};
+        if (["read", "shell", "write"].includes(value.access)) checked.access = value.access;
+        if (typeof value.provider === "string" && value.provider && typeof value.model === "string" && value.model) checked.model = { provider: value.provider, id: value.model };
+        settings.roles[role] = checked;
+      }
+    }
+  }
   function note(agent, step) {
     agent.steps.push(step);
     if (agent.steps.length > MAX_STEPS) agent.steps.shift();
@@ -80,6 +147,9 @@ export function createAgentManager({ launch = spawn, onUsage = () => {}, onChang
     agent.pending.clear();
     if (agent.child && !agent.child.killed) {
       try { process.kill(-agent.child.pid, "SIGKILL"); } catch { agent.child.kill("SIGKILL"); }
+    }
+    if (agent.sandboxAgentDir && existsSync(agent.sandboxAgentDir)) {
+      try { rmSync(agent.sandboxAgentDir, { recursive: true, force: true }); } catch { /* Best-effort temporary cleanup. */ }
     }
     onChange();
   }
@@ -147,23 +217,48 @@ export function createAgentManager({ launch = spawn, onUsage = () => {}, onChang
     if (!["starting", "completed"].includes(agent.status)) throw new Error("Agent cannot receive another task.");
     agent.status = "running"; agent.result = ""; agent.error = undefined; agent.lastStopReason = undefined;
     note(agent, "starting");
-    agent.timer = setTimeout(() => terminate(agent, "failed", "Agent run exceeded its time limit."), runTimeout);
+    agent.timer = setTimeout(() => terminate(agent, "failed", "Agent run exceeded its time limit."), settings.runTimeout);
     try {
       const response = await command(agent, "prompt", { message: task });
       if (response?.disposition !== "started") throw new Error("Agent did not start the requested task.");
     } catch (error) { terminate(agent, "failed", error.message); throw error; }
   }
-  return {
-    async start({ role, task, model, cwd, signal, projectInstructions = "" }) {
+  async function spawnAgent({ id = randomUUID(), role, task, model, cwd, signal, projectInstructions = "", sessionFile, createdAt = new Date().toISOString() }) {
       if (!Object.hasOwn(roles, role) || typeof task !== "string" || !task.trim() || task.length > MAX_TASK) throw new Error("Invalid role or task.");
       if (!model?.provider || !model?.id) throw new Error("No model is available for the subagent.");
-      if (agents.size >= MAX_AGENTS) throw new Error("Agent limit reached. Close an agent first.");
-      const tools = ["developer", "implementer"].includes(role) ? "read,bash,edit,write,grep,find,ls" : ["tester", "researcher"].includes(role) ? "read,bash,grep,find,ls" : "read,grep,find,ls";
+      if (agents.size >= settings.maxAgents) throw new Error("Agent limit reached. Close an agent first.");
+      const override = settings.roles[role] ?? {};
+      const access = override.access ?? (["developer", "implementer"].includes(role) ? "write" : ["tester", "researcher"].includes(role) ? "shell" : "read");
+      const tools = TOOL_SETS[access].join(",");
+      const childModel = override.model ?? model;
       const writingRule = "For prose you write or revise, apply the unslop skill when available: be direct and specific, remove filler, and preserve meaning, evidence, quotations, and required style. Do not force prose editing onto unrelated tasks.";
-      const args = ["--mode", "rpc", "--no-session", "--no-extensions", "--no-mcp", "--tools", tools, "--provider", model.provider, "--model", model.id, "--append-system-prompt", [roles[role], writingRule, projectInstructions].filter(Boolean).join("\n\n")];
-      const child = launch("pi", args, { cwd, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
-      const agent = { id: randomUUID(), role, status: "starting", child, pending: new Map(), buffer: "", result: "", activity: "starting", steps: [] };
+      const args = ["--mode", "rpc", "--no-extensions", "--no-mcp", "--tools", tools, "--provider", childModel.provider, "--model", childModel.id, "--append-system-prompt", [roles[role], writingRule, projectInstructions].filter(Boolean).join("\n\n")];
+      if (stateDir) {
+        mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+        args.push("--session-dir", join(stateDir, "sessions"), "--name", `${role}-${id.slice(0, 8)}`);
+        if (sessionFile) args.push("--session", sessionFile);
+      } else args.push("--no-session");
+      let binary = "pi";
+      let commandArgs = args;
+      let sandboxAgentDir;
+      if (settings.sandbox) {
+        if (process.platform !== "linux") throw new Error("The subagent sandbox currently supports Linux only.");
+        if (!stateDir) throw new Error("The subagent sandbox requires a state directory.");
+        sandboxAgentDir = join(stateDir, "sandbox", id);
+        mkdirSync(sandboxAgentDir, { recursive: true, mode: 0o700 });
+        const sourceAgentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+        for (const file of ["auth.json", "models.json", "settings.json"]) {
+          const source = join(sourceAgentDir, file);
+          if (existsSync(source)) { const target = join(sandboxAgentDir, file); copyFileSync(source, target); try { writeFileSync(target, readFileSync(target), { mode: 0o600 }); } catch { /* Preserve copied file if chmod is unavailable. */ } }
+        }
+        args.push("--agent-dir", sandboxAgentDir);
+        binary = "bwrap";
+        commandArgs = ["--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", cwd, cwd, "--bind", stateDir, stateDir, "--chdir", cwd, "--", "pi", ...args];
+      }
+      const child = launch(binary, commandArgs, { cwd, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
+      const agent = { id, role, status: "starting", child, pending: new Map(), buffer: "", result: "", activity: "starting", steps: [], projectInstructions, model: childModel, createdAt, sessionFile, sandboxAgentDir };
       agents.set(agent.id, agent);
+      persist();
       onChange();
       const abort = () => terminate(agent, "failed", "Delegation cancelled.");
       if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
@@ -184,9 +279,27 @@ export function createAgentManager({ launch = spawn, onUsage = () => {}, onChang
       try {
         if (signal?.aborted) throw new Error("Delegation cancelled.");
         await startTurn(agent, task);
+        if (stateDir) {
+          const state = await command(agent, "get_state").catch(() => null);
+          if (typeof state?.sessionFile === "string") { agent.sessionFile = state.sessionFile; persist(); }
+        }
         return snapshot(agent);
       } catch (error) { terminate(agent, "failed", error.message); agents.delete(agent.id); onChange(); throw error; }
       finally { signal?.removeEventListener("abort", abort); }
+  }
+  return {
+    configure,
+    async start(options) { return spawnAgent(options); },
+    async resume(id, { task, cwd, model, signal }) {
+      const record = persisted.get(id) ?? get(id);
+      if (!record.sessionFile || !existsSync(record.sessionFile)) throw new Error("No saved session is available for this agent.");
+      if (agents.has(id)) {
+        const existing = agents.get(id);
+        if (existing.status !== "disconnected" && existing.status !== "failed" && existing.status !== "closed") throw new Error("Agent is already active.");
+        terminate(existing, "closed", "Replaced by resumed session.");
+        agents.delete(id);
+      }
+      return spawnAgent({ id, role: record.role, task, cwd, model, signal, projectInstructions: record.projectInstructions ?? "", sessionFile: record.sessionFile, createdAt: record.createdAt });
     },
     status(id) { return snapshot(get(id)); },
     list() { return [...agents.values()].map(snapshot); },
@@ -197,8 +310,16 @@ export function createAgentManager({ launch = spawn, onUsage = () => {}, onChang
       else await startTurn(agent, task);
       return snapshot(agent);
     },
-    close(id) { const agent = get(id); terminate(agent, "closed", "Agent closed."); agents.delete(id); onChange(); },
-    closeAll() { for (const agent of agents.values()) terminate(agent, "closed", "Session closed."); agents.clear(); onChange(); },
+    close(id) { const agent = get(id); terminate(agent, "closed", "Agent closed."); if (persisted.has(id)) { persisted.delete(id); persist(); } agents.delete(id); onChange(); },
+    closeAll({ preserve = false } = {}) {
+      for (const agent of agents.values()) {
+        if (agent.sessionFile) persisted.set(agent.id, { id: agent.id, role: agent.role, sessionFile: agent.sessionFile, projectInstructions: agent.projectInstructions ?? "", createdAt: agent.createdAt ?? new Date().toISOString() });
+        terminate(agent, "closed", "Session closed.");
+      }
+      if (preserve) { for (const agent of agents.values()) { agent.status = "disconnected"; agent.error = undefined; agent.activity = "session available for resume"; } }
+      else agents.clear();
+      persist(); onChange();
+    },
   };
 }
 
@@ -220,10 +341,11 @@ export default function (pi) {
     if (!ui?.hasUI) return;
     ui.ui.setWidget("subagents", formatAgentWidget(manager.list()));
   };
-  const manager = createAgentManager({ onUsage: usage => pi.appendUsage(usage), onChange: refresh });
+  const manager = createAgentManager({ onUsage: usage => pi.appendUsage(usage), onChange: refresh, stateDir: stateDirectory() });
+  manager.configure({ sandbox: process.platform === "linux", ...(readPluginConfig().subagents ?? {}) });
   pi.on("before_agent_start", async event => { event.systemPromptOptions.sections.subagents = rules; });
   pi.on("session_start", async (_event, ctx) => { ui = ctx; refresh(); });
-  pi.on("session_shutdown", async () => { manager.closeAll(); ui?.ui?.setWidget("subagents", undefined); ui = undefined; });
+  pi.on("session_shutdown", async () => { manager.closeAll({ preserve: true }); ui?.ui?.setWidget("subagents", undefined); ui = undefined; });
   pi.registerCommand("agents", {
     description: "Show active subagents and what each one is doing",
     handler: async (_args, ctx) => {
@@ -299,6 +421,19 @@ export default function (pi) {
       await approveWrite(ctx, current.role, params.task, signal);
       if (signal?.aborted) throw new Error("Delegation cancelled.");
       const info = await manager.send(params.id, params.task);
+      return textResult(formatAgentReport(info), info);
+    },
+  });
+  pi.registerTool({
+    name: "resume_agent", label: "Resume a saved Pi subagent",
+    description: "Reopen a persisted subagent session with a new task after the parent or child closed. Shell-capable roles require approval.",
+    parameters: schema({ id: idField, task: textField }, ["id", "task"]),
+    async execute(_id, params, signal, _update, ctx) {
+      ui = ctx;
+      const current = manager.status(params.id);
+      await approveWrite(ctx, current.role, params.task, signal);
+      if (signal?.aborted) throw new Error("Delegation cancelled.");
+      const info = await manager.resume(params.id, { task: params.task, cwd: ctx.cwd, model: ctx.model, signal });
       return textResult(formatAgentReport(info), info);
     },
   });

@@ -92,7 +92,7 @@ test("extension registers lifecycle tools and rejects unapproved implementers", 
   const event = { systemPromptOptions: { sections: {} } };
   await handlers.before_agent_start(event);
   assert.match(event.systemPromptOptions.sections.subagents, /Delegation rules/);
-  assert.deepEqual(Object.keys(tools).sort(), ["agent_status", "close_agent", "send_agent", "spawn_agent", "wait_agent"]);
+  assert.deepEqual(Object.keys(tools).sort(), ["agent_status", "close_agent", "resume_agent", "send_agent", "spawn_agent", "wait_agent"]);
   assert.equal(typeof commands.agents.handler, "function");
   for (const role of ["coordinator", "analyst", "architect", "designer", "developer", "explorer", "researcher", "tester", "reviewer"]) assert.ok(tools.spawn_agent.parameters.properties.role.enum.includes(role));
   const ctx = { cwd: "/tmp", model: { provider: "mock", id: "mock" }, hasUI: false };
@@ -100,4 +100,56 @@ test("extension registers lifecycle tools and rejects unapproved implementers", 
   ctx.hasUI = true; ctx.ui = { confirm: async () => false, setWidget() {} };
   await assert.rejects(tools.spawn_agent.execute("1", { role: "implementer", task: "Change files" }, undefined, undefined, ctx), /not approved/);
   await handlers.session_shutdown();
+});
+
+test("manager persists subagent sessions and resumes a saved agent", async () => {
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const stateDir = mkdtempSync(join(tmpdir(), "subagents-state-"));
+  const sessionFile = join(stateDir, "session.jsonl");
+  writeFileSync(sessionFile, "{}\n");
+  const script = `
+  let turns=0;
+  process.stdin.on('data', chunk => {
+    for (const line of String(chunk).split('\\n').filter(Boolean)) {
+      const req=JSON.parse(line);
+      if (req.type === 'get_state') { process.stdout.write(JSON.stringify({type:'response',id:req.id,command:'get_state',success:true,data:{sessionFile:process.env.TEST_SESSION_FILE}})+'\\n'); continue; }
+      process.stdout.write(JSON.stringify({type:'response',id:req.id,command:req.type,success:true,data:{disposition:'started'}})+'\\n');
+      setTimeout(()=>{ turns++; process.stdout.write(JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Saved '+turns}]}})+'\\n'); process.stdout.write(JSON.stringify({type:'agent_settled',aborted:false})+'\\n'); },20);
+    }
+  });`;
+  const launch = (_command, _args, options) => spawn(process.execPath, ["-e", script], { ...options, env: { ...process.env, TEST_SESSION_FILE: sessionFile } });
+  const first = createAgentManager({ launch, stateDir });
+  const started = await first.start({ role: "planner", task: "Plan", model: { provider: "mock", id: "mock" }, cwd: process.cwd() });
+  assert.equal((await wait(first, started.id)).result, "Saved 1");
+  first.closeAll({ preserve: true });
+  const second = createAgentManager({ launch, stateDir });
+  const saved = second.status(started.id);
+  assert.equal(saved.status, "disconnected");
+  await second.resume(started.id, { task: "Continue", cwd: process.cwd(), model: { provider: "mock", id: "mock" } });
+  assert.equal((await wait(second, started.id)).result, "Saved 1");
+  second.close(started.id);
+});
+
+test("sandboxed subagents use bwrap with writable cwd and isolated Pi config", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const stateDir = mkdtempSync(join(tmpdir(), "subagents-sandbox-"));
+  const calls = [];
+  const script = `process.stdin.on('data', chunk => { for (const line of String(chunk).split('\\n').filter(Boolean)) { const req=JSON.parse(line); process.stdout.write(JSON.stringify({type:'response',id:req.id,command:req.type,success:true,data:req.type==='get_state'?{isStreaming:false}:{disposition:'started'}})+'\\n'); if (req.type==='prompt') setTimeout(()=>{process.stdout.write(JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Done'}]}})+'\\n');process.stdout.write(JSON.stringify({type:'agent_settled',aborted:false})+'\\n')},10); } });`;
+  const launch = (command, args, options) => { calls.push({ command, args }); return spawn(process.execPath, ["-e", script], options); };
+  const manager = createAgentManager({ launch, stateDir });
+  manager.configure({ sandbox: true });
+  try {
+    const started = await manager.start({ role: "developer", task: "Change code", model: { provider: "mock", id: "mock" }, cwd: process.cwd() });
+    assert.equal(started.status, "running");
+    assert.equal(calls[0].command, "bwrap");
+    assert.ok(calls[0].args.includes("--die-with-parent"));
+    assert.ok(calls[0].args.includes("--agent-dir"));
+    assert.ok(calls[0].args.includes("--ro-bind"));
+    assert.ok(calls[0].args.some(arg => arg.includes("sandbox")));
+    manager.closeAll();
+  } finally { manager.closeAll(); }
 });

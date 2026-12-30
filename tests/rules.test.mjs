@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import rules, { readProjectRules } from "../harness/plugins/rules/extensions/rules.js";
+import rules, { applicableRules, globToRegExp, readProjectRules } from "../harness/plugins/rules/extensions/rules.js";
 
 function withProject(run) {
   const cwd = mkdtempSync(join(tmpdir(), "rules-test-"));
@@ -19,11 +19,17 @@ test("project rules are loaded automatically rather than selected as skills", ()
   assert.match(result.rules[1].text, /Run tests/);
 }));
 
-test("conditional .mdc rules and symlinks are rejected rather than silently ignored", () => withProject(cwd => {
-  const file = join(cwd, ".pi/rules/frontend.mdc");
-  writeFileSync(file, "---\nglobs: src/**/*.tsx\nalwaysApply: false\n---\nUse named exports.\n");
-  assert.throws(() => readProjectRules(cwd), /unsupported/);
-  rmSync(file);
+test("conditional .mdc rules match globs and manual mentions; symlinks are rejected", () => withProject(cwd => {
+  writeFileSync(join(cwd, ".pi/rules/frontend.mdc"), "---\nglobs: src/**/*.tsx\nalwaysApply: false\n---\nUse named exports.\n");
+  writeFileSync(join(cwd, ".pi/rules/manual.mdc"), "---\ndescription: Review style\n---\nCheck the tone.\n");
+  const result = readProjectRules(cwd);
+  assert.equal(result.rules.length, 2);
+  assert.equal(applicableRules(result.rules, { touched: ["src/components/App.tsx"] }).length, 1);
+  assert.equal(applicableRules(result.rules, { touched: ["src/components/App.css"] }).length, 0);
+  assert.equal(applicableRules(result.rules, { prompt: "@manual please check this" }).length, 1);
+  assert.equal(globToRegExp("src/**/*.ts").test("src/api/a/b.ts"), true);
+  rmSync(join(cwd, ".pi/rules/manual.mdc"));
+  rmSync(join(cwd, ".pi/rules/frontend.mdc"));
   symlinkSync("/etc/passwd", join(cwd, ".pi/rules/link.md"));
   assert.throws(() => readProjectRules(cwd), /Symbolic links/);
 }));
@@ -44,17 +50,36 @@ test("trusted project rules are injected and untrusted rules block agent tools",
     const inherited = {};
     events.emit("rules:request", inherited);
     assert.match(inherited.instructions, /Use named exports/);
-    assert.equal(await handlers.tool_call(), undefined);
+    assert.equal(await handlers.tool_call({ toolName: "read", input: { path: "README.md" } }), undefined);
     trusted = false;
     await handlers.before_agent_start({ systemPromptOptions: { sections: {} } }, ctx);
-    assert.equal((await handlers.tool_call()).block, true);
+    assert.equal((await handlers.tool_call({ toolName: "read", input: { path: "README.md" } })).block, true);
     const rejected = {};
     events.emit("rules:request", rejected);
     assert.match(rejected.issue, /require Pi project trust/);
     assert.equal(rejected.instructions, "");
     trusted = true;
     await handlers.before_agent_start({ systemPromptOptions: { sections: {} } }, ctx);
-    assert.equal(await handlers.tool_call(), undefined);
+    assert.equal(await handlers.tool_call({ toolName: "read", input: { path: "README.md" } }), undefined);
     assert.equal(typeof commands.rules.handler, "function");
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test("proposed project rules require trust and approval and never overwrite", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "rules-test-"));
+  try {
+    mkdirSync(join(cwd, ".pi", "rules"), { recursive: true });
+    writeFileSync(join(cwd, ".pi", "settings.json"), "{}");
+    const handlers = {}, commands = {}, tools = {};
+    rules({ on: (name, fn) => { handlers[name] = fn; }, registerCommand: (name, command) => { commands[name] = command; }, registerTool: tool => { tools[tool.name] = tool; }, events: { on() {}, emit() {} } });
+    let trusted = false;
+    const ctx = { cwd, hasUI: true, isProjectTrusted: () => trusted, ui: { confirm: async () => true, notify() {} } };
+    await handlers.before_agent_start({ systemPromptOptions: { sections: {} } }, ctx);
+    await assert.rejects(tools.propose_project_rule.execute("1", { name: "testing", content: "Run tests." }, undefined, undefined, ctx), /trust/);
+    trusted = true;
+    await handlers.before_agent_start({ systemPromptOptions: { sections: {} } }, ctx);
+    await tools.propose_project_rule.execute("2", { name: "testing", content: "Run tests." }, undefined, undefined, ctx);
+    assert.match(readFileSync(join(cwd, ".pi/rules/testing.md"), "utf8"), /Run tests/);
+    await assert.rejects(tools.propose_project_rule.execute("3", { name: "testing", content: "Other." }, undefined, undefined, ctx), /already exists/);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });

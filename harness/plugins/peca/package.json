@@ -3,9 +3,38 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "keywords": ["pi-package"],
+  "keywords": [
+    "pi-package"
+  ],
   "pi": {
-    "extensions": ["./extensions/peca.js"],
-    "skills": ["./skills"]
+    "extensions": [
+      "./extensions/peca.js"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
+  "harness": {
+    "id": "peca",
+    "resources": {
+      "rules": [
+        "policy.md"
+      ],
+      "skills": [
+        "project-verification",
+        "prevent-recurrence"
+      ],
+      "hooks": [
+        "before_agent_start",
+        "agent_before_settle",
+        "agent_end",
+        "agent_settled"
+      ],
+      "commands": [
+        "run_verifier",
+        "propose_memory",
+        "propose_project_rule"
+      ]
+    }
   }
 }

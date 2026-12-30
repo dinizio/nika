@@ -81,3 +81,14 @@ test("extension registers commands and injects saved memory", () => withState(as
     if (old === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = old;
   }
 }));
+
+test("memories can be searched and have their priority changed", () => withState(async env => {
+  const { setMemoryPriority, searchMemories } = await import("../harness/plugins/memory/extensions/memory.js");
+  const item = await addMemory("/project/a", "global", "Prefer concise technical writing", env);
+  assert.equal(searchMemories([item], "writing").length, 1);
+  assert.equal(searchMemories([item], "database").length, 0);
+  const updated = await setMemoryPriority("/project/a", "global", item.id, 5, env);
+  assert.equal(updated.priority, 5);
+  assert.equal((await listMemories("/project/a", "global", env))[0].priority, 5);
+  await assert.rejects(setMemoryPriority("/project/a", "global", item.id, 9, env), /Priority/);
+}));

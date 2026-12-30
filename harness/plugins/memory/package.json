@@ -3,9 +3,32 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "keywords": ["pi-package"],
+  "keywords": [
+    "pi-package"
+  ],
   "pi": {
-    "extensions": ["./extensions/memory.js"],
-    "prompts": ["./prompts"]
+    "extensions": [
+      "./extensions/memory.js"
+    ],
+    "prompts": [
+      "./prompts"
+    ]
+  },
+  "harness": {
+    "id": "memory",
+    "resources": {
+      "commands": [
+        "remember",
+        "memories",
+        "forget",
+        "priority"
+      ],
+      "hooks": [
+        "before_agent_start"
+      ],
+      "skills": [
+        "review"
+      ]
+    }
   }
 }
