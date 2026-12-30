@@ -7,11 +7,11 @@ test("PECA supplies the lifecycle and evidence-based learning policy", async () 
   peca({ on: (name, handler) => { handlers[name] = handler; } });
   const event = { systemPromptOptions: { sections: {} } };
   await handlers.before_agent_start(event);
-  assert.match(event.systemPromptOptions.sections.nika_peca, /Plan, Execute, Check, Adjust/);
-  assert.match(event.systemPromptOptions.sections.nika_peca, /nika_propose_memory/);
-  assert.match(event.systemPromptOptions.sections.nika_peca, /User approval is required/);
-  assert.match(event.systemPromptOptions.sections.nika_peca, /Project knowledge belongs in the project being worked on/);
-  assert.match(event.systemPromptOptions.sections.nika_peca, /Do not create Git commits or push unless/);
+  assert.match(event.systemPromptOptions.sections.peca, /Plan, Execute, Check, Adjust/);
+  assert.match(event.systemPromptOptions.sections.peca, /propose_memory/);
+  assert.match(event.systemPromptOptions.sections.peca, /User approval is required/);
+  assert.match(event.systemPromptOptions.sections.peca, /Project knowledge belongs in the project being worked on/);
+  assert.match(event.systemPromptOptions.sections.peca, /Do not create Git commits or push unless/);
 });
 
 test("PECA skips a simple response without tools and recognizes explicit feedback", async () => {
@@ -42,8 +42,8 @@ test("PECA schedules exactly one review per successful run and resets", async ()
   const result = await handlers.agent_before_settle(boundary);
   assert.equal(result.continue, true);
   assert.equal(result.entries.length, 2);
-  assert.equal(result.entries[1].customType, "nika-peca-review");
-  assert.match(result.entries[1].content, /nika_propose_memory/);
+  assert.equal(result.entries[1].customType, "peca-review");
+  assert.match(result.entries[1].content, /propose_memory/);
   assert.match(result.entries[1].content, /current project/);
   assert.match(result.entries[1].content, /Do not commit or push without authorization/);
   assert.equal(await handlers.agent_before_settle(boundary), undefined);

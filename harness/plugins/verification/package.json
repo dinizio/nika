@@ -1,11 +1,10 @@
 {
-  "name": "nika-core",
+  "name": "verification",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "keywords": ["pi-package"],
   "pi": {
-    "extensions": ["./extensions/memory.js"],
-    "prompts": ["./prompts"]
+    "extensions": ["./extensions/verification.js"]
   }
 }

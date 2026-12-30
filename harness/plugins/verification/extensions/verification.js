@@ -6,7 +6,7 @@ export function registerVerifiers(pi, verifiers) {
   const names = Object.keys(verifiers);
   if (!names.length) return;
   pi.registerTool({
-    name: "nika_run_verifier",
+    name: "run_verifier",
     label: "Run a configured verifier",
     description: `Run one user-configured verifier with fixed arguments in the current directory. Available: ${names.join(", ")}. A passing check proves only the conditions it actually exercises.`,
     parameters: { type: "object", properties: { name: { type: "string", enum: names } }, required: ["name"], additionalProperties: false },
@@ -28,6 +28,6 @@ export function registerVerifiers(pi, verifiers) {
 }
 
 export default function (pi) {
-  const verifiers = JSON.parse(readFileSync("__NIKA_VERIFIERS_FILE__", "utf8"));
+  const verifiers = JSON.parse(readFileSync("__VERIFIERS_FILE__", "utf8"));
   registerVerifiers(pi, verifiers);
 }

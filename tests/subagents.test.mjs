@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import subagents, { createAgentManager } from "../harness/plugins/subagents/extensions/subagents.js";
+import subagents, { createAgentManager, formatAgentWidget } from "../harness/plugins/subagents/extensions/subagents.js";
 
 const mockChild = `
 let buffer=''; let turns=0;
@@ -62,17 +62,42 @@ test("manager stops a subagent that exceeds its turn limit", async () => {
   } finally { manager.closeAll(); }
 });
 
+test("manager records each subagent tool step", async () => {
+  const script = `
+process.stdin.once('data', chunk => {
+  const req = JSON.parse(String(chunk).trim());
+  process.stdout.write(JSON.stringify({type:'response',id:req.id,command:'prompt',success:true,data:{disposition:'started'}})+'\\n');
+  process.stdout.write(JSON.stringify({type:'tool_execution_start',toolCallId:'1',toolName:'grep',args:{pattern:'login'}})+'\\n');
+  process.stdout.write(JSON.stringify({type:'tool_execution_end',toolCallId:'1',toolName:'grep',isError:false,result:{content:[{type:'text',text:'auth.service.ts'}]}})+'\\n');
+  process.stdout.write(JSON.stringify({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Found login callers.'}]}})+'\\n');
+  process.stdout.write(JSON.stringify({type:'agent_settled',aborted:false})+'\\n');
+});`;
+  const manager = createAgentManager({ launch: (_command, _args, options) => spawn(process.execPath, ["-e", script], options) });
+  try {
+    const agent = await manager.start({ role: "explorer", task: "Find login", model: { provider: "mock", id: "mock" }, cwd: process.cwd() });
+    const result = await wait(manager, agent.id);
+    assert.equal(result.status, "completed");
+    assert.ok(result.steps.some(step => step.includes("grep login")));
+    assert.ok(result.steps.some(step => step.includes("auth.service.ts")));
+    const widget = formatAgentWidget([result]).join("\n");
+    assert.match(widget, /explorer/);
+    assert.match(widget, /grep login/);
+    assert.match(widget, /auth.service.ts/);
+  } finally { manager.closeAll(); }
+});
+
 test("extension registers lifecycle tools and rejects unapproved implementers", async () => {
-  const handlers = {}, tools = {};
-  subagents({ on: (name, fn) => { handlers[name] = fn; }, registerTool: tool => { tools[tool.name] = tool; }, appendUsage() {} });
+  const handlers = {}, tools = {}, commands = {};
+  subagents({ on: (name, fn) => { handlers[name] = fn; }, registerTool: tool => { tools[tool.name] = tool; }, registerCommand: (name, command) => { commands[name] = command; }, appendUsage() {} });
   const event = { systemPromptOptions: { sections: {} } };
   await handlers.before_agent_start(event);
-  assert.match(event.systemPromptOptions.sections.nika_subagents, /Delegation rules/);
-  assert.deepEqual(Object.keys(tools).sort(), ["nika_agent_status", "nika_close_agent", "nika_send_agent", "nika_spawn_agent", "nika_wait_agent"]);
-  for (const role of ["coordinator", "analyst", "architect", "designer", "developer", "explorer", "researcher", "tester", "reviewer"]) assert.ok(tools.nika_spawn_agent.parameters.properties.role.enum.includes(role));
+  assert.match(event.systemPromptOptions.sections.subagents, /Delegation rules/);
+  assert.deepEqual(Object.keys(tools).sort(), ["agent_status", "close_agent", "send_agent", "spawn_agent", "wait_agent"]);
+  assert.equal(typeof commands.agents.handler, "function");
+  for (const role of ["coordinator", "analyst", "architect", "designer", "developer", "explorer", "researcher", "tester", "reviewer"]) assert.ok(tools.spawn_agent.parameters.properties.role.enum.includes(role));
   const ctx = { cwd: "/tmp", model: { provider: "mock", id: "mock" }, hasUI: false };
-  await assert.rejects(tools.nika_spawn_agent.execute("1", { role: "implementer", task: "Change files" }, undefined, undefined, ctx), /approval/);
-  ctx.hasUI = true; ctx.ui = { confirm: async () => false };
-  await assert.rejects(tools.nika_spawn_agent.execute("1", { role: "implementer", task: "Change files" }, undefined, undefined, ctx), /not approved/);
+  await assert.rejects(tools.spawn_agent.execute("1", { role: "implementer", task: "Change files" }, undefined, undefined, ctx), /approval/);
+  ctx.hasUI = true; ctx.ui = { confirm: async () => false, setWidget() {} };
+  await assert.rejects(tools.spawn_agent.execute("1", { role: "implementer", task: "Change files" }, undefined, undefined, ctx), /not approved/);
   await handlers.session_shutdown();
 });

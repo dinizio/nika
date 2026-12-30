@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import extension, { addMemory, deleteMemory, listMemories, memoryDirectory, memoryScore, selectMemories } from "../harness/memory/extensions/memory.js";
+import extension, { addMemory, deleteMemory, listMemories, memoryDirectory, memoryScore, selectMemories } from "../harness/plugins/memory/extensions/memory.js";
 
 async function withState(fn) {
-  const state = await mkdtemp(join(tmpdir(), "nika-test-"));
+  const state = await mkdtemp(join(tmpdir(), "memory-test-"));
   try { await fn({ XDG_STATE_HOME: state }); } finally { await rm(state, { recursive: true, force: true }); }
 }
 
@@ -55,27 +55,27 @@ test("extension registers commands and injects saved memory", () => withState(as
     assert.match(notices[1], /saved/);
     const event = { systemPromptOptions: { sections: {} } };
     await events.before_agent_start(event, ctx);
-    assert.match(event.systemPromptOptions.sections.nika_memory, /Use tests/);
-    assert.match(event.systemPromptOptions.sections.nika_writing, /unslop/);
+    assert.match(event.systemPromptOptions.sections.memory, /Use tests/);
+    assert.match(event.systemPromptOptions.sections.writing, /unslop/);
     await commands.memories.handler("", ctx);
     const id = notices.at(-1).match(/[a-f0-9-]{36}/)[0];
     await commands.forget.handler(`global ${id}`, ctx);
     assert.equal((await listMemories("/project", "global", env)).length, 0);
     const params = { scope: "global", lesson: "Run tests", evidence: "A regression was found" };
-    await assert.rejects(tools.nika_propose_memory.execute("invalid", { ...params, scope: "project" }, undefined, undefined, ctx), /Invalid/);
+    await assert.rejects(tools.propose_memory.execute("invalid", { ...params, scope: "project" }, undefined, undefined, ctx), /Invalid/);
     ctx.ui.confirm = async () => false;
-    await tools.nika_propose_memory.execute("1", params, undefined, undefined, ctx);
+    await tools.propose_memory.execute("1", params, undefined, undefined, ctx);
     assert.equal((await listMemories("/project", "global", env)).length, 0);
     ctx.ui.confirm = async () => true;
-    await tools.nika_propose_memory.execute("2", params, undefined, undefined, ctx);
+    await tools.propose_memory.execute("2", params, undefined, undefined, ctx);
     assert.equal((await listMemories("/project", "global", env))[0].evidence, params.evidence);
     let confirmations = 0;
     ctx.ui.confirm = async () => { confirmations++; return true; };
-    const duplicate = await tools.nika_propose_memory.execute("duplicate", { ...params, lesson: "  run   TESTS  " }, undefined, undefined, ctx);
+    const duplicate = await tools.propose_memory.execute("duplicate", { ...params, lesson: "  run   TESTS  " }, undefined, undefined, ctx);
     assert.match(duplicate.content[0].text, /already exists/);
     assert.equal(confirmations, 0);
     ctx.hasUI = false;
-    await tools.nika_propose_memory.execute("3", params, undefined, undefined, ctx);
+    await tools.propose_memory.execute("3", params, undefined, undefined, ctx);
     assert.equal((await listMemories("/project", "global", env)).length, 1);
   } finally {
     if (old === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = old;

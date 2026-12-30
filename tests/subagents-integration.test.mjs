@@ -14,7 +14,7 @@ async function wait(manager, id) {
 }
 
 test("real Pi RPC subagent supports a follow-up with preserved context", { timeout: 45000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), "nika-subagents-integration-"));
+  const dir = await mkdtemp(join(tmpdir(), "subagents-integration-"));
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = "";
@@ -34,11 +34,12 @@ test("real Pi RPC subagent supports a follow-up with preserved context", { timeo
     await mkdir(agent);
     await writeFile(join(agent, "models.json"), JSON.stringify({ providers: { mock: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: "openai-completions", apiKey: "local-test", models: [{ id: "mock" }] } } }));
     manager = createAgentManager({ launch: (command, args, options) => spawn(command, args, { ...options, env: { ...process.env, HOME: dir, PI_CODING_AGENT_DIR: agent, XDG_STATE_HOME: join(dir, "state") } }) });
-    const started = await manager.start({ role: "reviewer", task: "Review the research summary.", cwd: dir, model: { provider: "mock", id: "mock" } });
+    const started = await manager.start({ role: "reviewer", task: "Review the research summary.", projectInstructions: "Always follow the violet project rule.", cwd: dir, model: { provider: "mock", id: "mock" } });
     assert.match((await wait(manager, started.id)).result, /Report 1/);
     await manager.send(started.id, "Check the conclusions too.");
     assert.match((await wait(manager, started.id)).result, /Report 2/);
     assert.equal(requests.length, 2);
+    assert.match(JSON.stringify(requests[0].messages), /Always follow the violet project rule/);
     assert.match(JSON.stringify(requests[1].messages), /Review the research summary/);
     assert.match(JSON.stringify(requests[1].messages), /Check the conclusions too/);
     const names = (requests[0].tools ?? []).map(tool => tool.function?.name);

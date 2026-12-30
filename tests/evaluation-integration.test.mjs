@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { evaluate } from "../evals/peca/run.mjs";
 
 test("evaluation runner compares real Pi invocations using a mock provider", { timeout: 30000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), "nika-eval-integration-"));
+  const dir = await mkdtemp(join(tmpdir(), "eval-integration-"));
   const server = createServer(async (req, res) => {
     for await (const _chunk of req) { /* Consume request. */ }
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -23,7 +23,7 @@ test("evaluation runner compares real Pi invocations using a mock provider", { t
     const agent = join(dir, "agent"); await mkdir(agent);
     await writeFile(join(agent, "models.json"), JSON.stringify({ providers: { mock: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: "openai-completions", apiKey: "local-test", models: [{ id: "mock" }] } } }));
     process.env.PI_CODING_AGENT_DIR = agent;
-    const result = await evaluate([{ id: "feedback", prompt: "Your previous answer was wrong. Reply OK.", expectedContains: "OK" }], { provider: "mock", model: "mock" });
+    const result = await evaluate([{ id: "feedback", prompt: "Your previous answer was wrong. Reply OK.", expectedContains: "OK" }], { provider: "mock", model: "mock", agentDir: agent });
     assert.equal(result.runs.length, 2);
     assert.ok(result.runs.every(run => run.completed && run.passed), JSON.stringify(result.runs));
   } finally {

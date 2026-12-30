@@ -24,7 +24,7 @@
 
       apps.${system}.update-pi = {
         type = "app";
-        program = toString (pkgs.writeShellScript "nika-update-pi" ''
+        program = toString (pkgs.writeShellScript "update-pi" ''
           if [ ! -f packages/pi/default.nix ] || [ ! -f packages/pi/update-pi-coding-agent.sh ]; then
             echo "Run this command from the Nika repository root." >&2
             exit 1

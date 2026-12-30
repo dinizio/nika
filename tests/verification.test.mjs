@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registerVerifiers } from "../harness/verification/verification.js";
+import { registerVerifiers } from "../harness/plugins/verification/extensions/verification.js";
 
 test("verifiers run only fixed configured commands and report actual results", async () => {
   let tool;

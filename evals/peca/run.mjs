@@ -1,12 +1,28 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-const execFileAsync = promisify(execFile);
+export function runProcess(command, args, options) {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(command, args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "ignore"] });
+    let stdout = "";
+    let failed = false;
+    const timer = setTimeout(() => { failed = true; child.kill("SIGKILL"); }, options.timeout);
+    child.stdout.on("data", chunk => {
+      stdout += chunk;
+      if (Buffer.byteLength(stdout) > options.maxBuffer) { failed = true; child.kill("SIGKILL"); }
+    });
+    child.on("error", () => { clearTimeout(timer); reject(new Error("Could not start Pi.")); });
+    child.on("close", code => {
+      clearTimeout(timer);
+      if (failed || code !== 0) reject(new Error("Pi failed or exceeded its limits."));
+      else resolvePromise({ stdout });
+    });
+  });
+}
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 export function parseEvents(output) {
@@ -23,19 +39,20 @@ export async function evaluate(tasks, options = {}) {
   if (new Set(tasks.map(task => task.id)).size !== tasks.length) throw new Error("Task IDs must be unique.");
   const trial = options.trials ?? 1;
   if (!Number.isInteger(trial) || trial < 1 || trial > 10) throw new Error("Trials must be an integer from 1 to 10.");
-  const temp = await mkdtemp(join(tmpdir(), "nika-peca-eval-"));
+  const temp = await mkdtemp(join(tmpdir(), "peca-eval-"));
   const runs = [];
   try {
     for (const task of tasks) {
       for (let i = 0; i < trial; i++) {
         for (const variant of (i % 2 ? ["peca", "control"] : ["control", "peca"])) {
-          const args = ["--mode", "json", "--no-session", "--no-extensions", "--no-skills", "--no-mcp", "--no-tools", "-e", join(root, "harness/memory/extensions/memory.js")];
+          const args = ["--mode", "json", "--no-session", "--no-extensions", "--no-skills", "--no-mcp", "--no-tools", "-e", join(root, "harness/plugins/memory/extensions/memory.js")];
+          if (options.agentDir) args.push("--agent-dir", options.agentDir);
           if (options.provider && options.model) args.push("--provider", options.provider, "--model", options.model);
           if (variant === "peca") args.push("-e", join(root, "harness/plugins/peca/extensions/peca.js"));
-          args.push("--", task.prompt);
+          args.push("-p", "--", task.prompt);
           const start = performance.now();
           try {
-            const result = await (options.exec ?? execFileAsync)("pi", args, { cwd: temp, env: { ...process.env, XDG_STATE_HOME: join(temp, "state") }, timeout: 120000, maxBuffer: 4 * 1024 * 1024 });
+            const result = await (options.exec ?? runProcess)("pi", args, { cwd: temp, env: { ...process.env, XDG_STATE_HOME: join(temp, "state") }, timeout: 120000, maxBuffer: 4 * 1024 * 1024 });
             const parsed = parseEvents(result.stdout);
             runs.push({ task: task.id, trial: i + 1, variant, elapsedMs: Math.round(performance.now() - start), ...parsed, passed: parsed.completed && parsed.text.includes(task.expectedContains) });
           } catch {
