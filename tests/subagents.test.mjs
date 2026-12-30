@@ -52,6 +52,17 @@ test("manager rejects invalid input and starts more agents than the old fixed li
   } finally { manager.closeAll(); }
 });
 
+test("manager exposes streamed assistant output before settlement", async () => {
+  const script = `process.stdin.once('data', chunk => { const req=JSON.parse(String(chunk).trim()); process.stdout.write(JSON.stringify({type:'response',id:req.id,command:'prompt',success:true,data:{disposition:'started'}})+'\\n'); process.stdout.write(JSON.stringify({type:'message_start',message:{role:'assistant'}})+'\\n'); process.stdout.write(JSON.stringify({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'Live text'}})+'\\n'); }); setInterval(()=>{},1000);`;
+  const manager = createAgentManager({ launch: (_command, _args, options) => spawn(process.execPath, ['-e', script], options) });
+  try {
+    const agent = await manager.start({ role: 'planner', task: 'Plan', model: { provider: 'mock', id: 'mock' }, cwd: process.cwd() });
+    for (let i = 0; i < 100 && !manager.status(agent.id).result; i++) await pause(10);
+    assert.equal(manager.status(agent.id).status, 'running');
+    assert.equal(manager.status(agent.id).result, 'Live text');
+  } finally { manager.closeAll(); }
+});
+
 test("manager stops a subagent that exceeds its turn limit", async () => {
   const script = `process.stdin.once('data', chunk => { const req=JSON.parse(String(chunk).trim()); process.stdout.write(JSON.stringify({type:'response',id:req.id,command:'prompt',success:true,data:{disposition:'started'}})+'\\n'); }); setInterval(()=>{},1000);`;
   const manager = createAgentManager({ launch: (_command, _args, options) => spawn(process.execPath, ["-e", script], options), runTimeout: 250 });
@@ -80,15 +91,43 @@ process.stdin.once('data', chunk => {
     assert.equal(result.status, "completed");
     assert.ok(result.steps.some(step => step.includes("grep login")));
     assert.ok(result.steps.some(step => step.includes("auth.service.ts")));
-    const widget = formatAgentWidget([result]).join("\n");
+    const widget = formatAgentWidget([{ ...result, status: "running" }, result]).join("\n");
     assert.equal(result.model.provider, "mock");
     assert.equal(result.model.id, "mock");
-    assert.match(widget, /subagents 1 completed/);
+    assert.match(widget, /subagents 1 running/);
     assert.match(widget, /explorer/);
     assert.match(widget, /mock\/mock/);
     assert.equal(widget.split("\n").length, 2);
-    assert.equal(formatAgentWidget([{ ...result, status: "disconnected" }]), undefined);
+    assert.equal(formatAgentWidget([result]), undefined);
+    assert.equal(formatAgentWidget([{ ...result, status: "failed" }, { ...result, status: "disconnected" }]), undefined);
   } finally { manager.closeAll(); }
+});
+
+test("effective access includes configured role overrides", () => {
+  const manager = createAgentManager();
+  assert.equal(manager.resolveAccess('reviewer'), 'read');
+  manager.configure({ roles: { reviewer: { access: 'shell' } } });
+  assert.equal(manager.resolveAccess('reviewer'), 'shell');
+});
+
+test("extension requires approval for a read role configured with shell access", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "subagent-config-"));
+  const previous = process.env.XDG_CONFIG_HOME;
+  try {
+    mkdirSync(join(dir, "harness"));
+    writeFileSync(join(dir, "harness", "plugins.json"), JSON.stringify({ subagents: { roles: { reviewer: { access: "shell" } } } }));
+    process.env.XDG_CONFIG_HOME = dir;
+    const tools = {};
+    subagents({ on() {}, registerTool: tool => { tools[tool.name] = tool; }, registerCommand() {}, appendUsage() {} });
+    await assert.rejects(tools.spawn_agent.execute("1", { role: "reviewer", task: "Review" }, undefined, undefined, { cwd: dir, model: { provider: "mock", id: "mock" }, hasUI: false }), /approval/);
+  } finally {
+    if (previous === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("extension registers lifecycle tools and rejects unapproved implementers", async () => {
@@ -141,6 +180,11 @@ test("manager persists subagent sessions and resumes a saved agent", async () =>
   await second.resume(started.id, { task: "Continue", cwd: process.cwd(), model: { provider: "mock", id: "mock" } });
   assert.equal((await wait(second, started.id)).result, "Saved 1");
   second.close(started.id);
+  assert.equal(createAgentManager({ stateDir }).list().length, 0);
+  const third = createAgentManager({ launch, stateDir });
+  const fresh = await third.start({ role: "planner", task: "Fresh", model: { provider: "mock", id: "mock" }, cwd: process.cwd() });
+  third.close(fresh.id);
+  assert.equal(createAgentManager({ stateDir }).list().length, 0);
 });
 
 test("saved sessions stay available in history, and a role override selects the child model", async () => {

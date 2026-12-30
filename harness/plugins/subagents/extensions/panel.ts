@@ -11,7 +11,7 @@ import {
 import { modelLabel, statusMark } from "./display.ts";
 import type { AgentView } from "./types.ts";
 
-export type PanelAction = { type: "reuse"; id: string };
+export type PanelAction = { type: "reuse" | "forget"; id: string };
 
 export interface SubagentsPanelOptions {
   tui: TUI;
@@ -60,6 +60,7 @@ export class SubagentsPanel {
   private listScrollTop = 0;
   private detailScroll = 0;
   private detailMaxScroll = 0;
+  private followDetail = true;
 
   constructor(options: SubagentsPanelOptions) {
     this.tui = options.tui;
@@ -178,7 +179,7 @@ export class SubagentsPanel {
     }
     if (agent.result) {
       const body = String(agent.result).split("\n");
-      raw.push(this.theme.fg("accent", `Report (${body.length} lines)`));
+      raw.push(this.theme.fg("accent", `${isActive(agent.status) ? "Live output" : "Report"} (${body.length} lines)`));
       raw.push(...body);
     } else if (isActive(agent.status)) {
       raw.push(this.theme.fg("dim", "Running; no report yet."));
@@ -210,7 +211,7 @@ export class SubagentsPanel {
     this.listScrollTop = Math.max(0, Math.min(maxScroll, this.listScrollTop));
     const visible = rows.slice(this.listScrollTop, this.listScrollTop + bodyHeight).map(row => row.text);
     while (visible.length < bodyHeight) visible.push("");
-    const footer = this.theme.fg("dim", "↑↓ PgUp/PgDn · Enter open · s stop · r reuse · Esc close");
+    const footer = this.theme.fg("dim", "↑↓ PgUp/PgDn · Enter open · s stop · r reuse · d forget · Esc close");
     return { summary, body: visible, footer };
   }
 
@@ -227,10 +228,12 @@ export class SubagentsPanel {
     const summary = `${mark} ${this.theme.fg("accent", selected.role)}  ${this.theme.fg(statusColor(selected.status), selected.status)}  ${this.theme.fg("muted", modelLabel(selected.model))}`;
     const lines = this.detailLines(selected, innerWidth);
     this.detailMaxScroll = Math.max(0, lines.length - bodyHeight);
-    this.detailScroll = Math.max(0, Math.min(this.detailMaxScroll, this.detailScroll));
+    this.detailScroll = this.followDetail && isActive(selected.status)
+      ? this.detailMaxScroll
+      : Math.max(0, Math.min(this.detailMaxScroll, this.detailScroll));
     const visible = lines.slice(this.detailScroll, this.detailScroll + bodyHeight);
     while (visible.length < bodyHeight) visible.push("");
-    const hints = "↑↓ PgUp/PgDn scroll · s stop · r reuse · Esc back";
+    const hints = "↑↓ PgUp/PgDn scroll · End latest · s stop · r reuse · d forget · Esc back";
     const footer = lines.length > bodyHeight
       ? `${this.detailScroll + 1}-${Math.min(lines.length, this.detailScroll + bodyHeight)}/${lines.length} · ${hints}`
       : hints;
@@ -264,24 +267,30 @@ export class SubagentsPanel {
         return;
       }
       if (this.keybindings.matches(data, "tui.select.up") || matchesKey(data, "k")) {
+        this.followDetail = false;
         this.detailScroll = Math.max(0, this.detailScroll - 1);
       } else if (this.keybindings.matches(data, "tui.select.down") || matchesKey(data, "j")) {
+        this.followDetail = false;
         this.detailScroll = Math.min(this.detailMaxScroll, this.detailScroll + 1);
       } else if (this.keybindings.matches(data, "tui.select.pageUp")) {
+        this.followDetail = false;
         this.detailScroll = Math.max(0, this.detailScroll - Math.max(1, this.bodyHeight() - 1));
       } else if (this.keybindings.matches(data, "tui.select.pageDown")) {
+        this.followDetail = false;
         this.detailScroll = Math.min(this.detailMaxScroll, this.detailScroll + Math.max(1, this.bodyHeight() - 1));
       } else if (matchesKey(data, "home")) {
+        this.followDetail = false;
         this.detailScroll = 0;
       } else if (matchesKey(data, "end")) {
+        this.followDetail = true;
         this.detailScroll = this.detailMaxScroll;
       } else if (matchesKey(data, "s")) {
         const selected = this.selectedAgent(agents);
         if (selected && !isHistory(selected.status)) this.stopAgent?.(selected.id);
-      } else if (matchesKey(data, "r")) {
+      } else if (matchesKey(data, "r") || matchesKey(data, "d")) {
         const selected = this.selectedAgent(agents);
         if (selected) {
-          this.done({ type: "reuse", id: selected.id });
+          this.done({ type: matchesKey(data, "d") ? "forget" : "reuse", id: selected.id });
           return;
         }
       }
@@ -307,9 +316,10 @@ export class SubagentsPanel {
     } else if (this.keybindings.matches(data, "tui.select.confirm")) {
       this.view = "detail";
       this.detailScroll = 0;
-    } else if (matchesKey(data, "r")) {
+      this.followDetail = true;
+    } else if (matchesKey(data, "r") || matchesKey(data, "d")) {
       if (selected) {
-        this.done({ type: "reuse", id: selected.id });
+        this.done({ type: matchesKey(data, "d") ? "forget" : "reuse", id: selected.id });
         return;
       }
     } else if (matchesKey(data, "s")) {
@@ -325,6 +335,7 @@ export class SubagentsPanel {
     const delta = event.wheelDelta ?? 0;
     if (!delta) return undefined;
     if (this.view === "detail") {
+      this.followDetail = false;
       this.detailScroll = Math.max(0, Math.min(this.detailMaxScroll, this.detailScroll + delta));
     } else {
       this.moveSelection(this.getAgents(), Math.sign(delta));

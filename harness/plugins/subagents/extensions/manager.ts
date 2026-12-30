@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { UsageRecord } from "@earendil-works/pi-coding-agent";
+import type { SubagentPluginConfig } from "./config.ts";
 import { clipText, resultLabel, toolLabel, type ToolResultLike } from "./display.ts";
+import { readRegistry, writeRegistry, type PersistedRecord } from "./registry.ts";
 import { boxedCommand } from "./sandbox.ts";
 import { ROLE_NAMES, type AgentRole, type AgentSnapshot, type AgentStatus, type ModelRef } from "./types.ts";
 
@@ -25,18 +26,6 @@ const TOOL_SETS = {
 } as const;
 
 export type Access = keyof typeof TOOL_SETS;
-
-export interface SubagentRoleConfig {
-  access?: Access;
-  provider?: string;
-  model?: string;
-}
-
-export interface SubagentPluginConfig {
-  runTimeoutMs?: number;
-  sandbox?: boolean;
-  roles?: Record<string, SubagentRoleConfig>;
-}
 
 interface RoleOverride {
   access?: Access;
@@ -77,16 +66,6 @@ interface Agent {
   sandboxAgentDir?: string;
 }
 
-interface PersistedRecord {
-  id: string;
-  role: AgentRole;
-  sessionFile: string;
-  projectInstructions?: string;
-  model?: ModelRef;
-  task?: string;
-  createdAt?: string;
-}
-
 interface RpcResponseEvent {
   type: "response";
   id?: string;
@@ -124,7 +103,17 @@ interface RpcSettledEvent {
   aborted?: boolean;
 }
 
-type RpcEvent = RpcResponseEvent | RpcToolStartEvent | RpcToolEndEvent | RpcMessageEndEvent | RpcSettledEvent;
+interface RpcMessageUpdateEvent {
+  type: "message_update";
+  assistantMessageEvent?: { type?: string; delta?: string };
+}
+
+interface RpcMessageStartEvent {
+  type: "message_start";
+  message?: { role?: string };
+}
+
+type RpcEvent = RpcResponseEvent | RpcToolStartEvent | RpcToolEndEvent | RpcMessageEndEvent | RpcSettledEvent | RpcMessageUpdateEvent | RpcMessageStartEvent;
 
 export type Launch = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 
@@ -158,6 +147,7 @@ export interface ResumeOptions {
 export interface AgentManager {
   configure(config: SubagentPluginConfig): void;
   resolveModel(role: string, parent: ModelRef | undefined): ModelRef | undefined;
+  resolveAccess(role: string): Access;
   start(options: StartOptions): Promise<AgentSnapshot>;
   resume(id: string, options: ResumeOptions): Promise<AgentSnapshot>;
   status(id: string): AgentSnapshot;
@@ -166,33 +156,6 @@ export interface AgentManager {
   stop(id: string): void;
   close(id: string): void;
   closeAll(options?: { preserve?: boolean }): void;
-}
-
-export function pluginConfigPath(env: NodeJS.ProcessEnv = process.env): string {
-  const base = env.XDG_CONFIG_HOME?.startsWith("/") ? env.XDG_CONFIG_HOME : join(homedir(), ".config");
-  return join(base, "harness", "plugins.json");
-}
-
-export function readPluginConfig(env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
-  const path = pluginConfigPath(env);
-  if (!existsSync(path)) return {};
-  try {
-    const value: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-export function stateDirectory(env: NodeJS.ProcessEnv = process.env): string {
-  const base = env.XDG_STATE_HOME?.startsWith("/") ? env.XDG_STATE_HOME : join(homedir(), ".local", "state");
-  return join(base, "harness", "subagents");
-}
-
-function isModelRef(value: unknown): value is ModelRef {
-  if (!value || typeof value !== "object") return false;
-  const model = value as Partial<ModelRef>;
-  return typeof model.provider === "string" && typeof model.id === "string";
 }
 
 function childModel(settings: ManagerSettings, role: string, parent: ModelRef | undefined): ModelRef | undefined {
@@ -209,10 +172,9 @@ export function createAgentManager({
   const agents = new Map<string, Agent>();
   const settings: ManagerSettings = { runTimeout, roles: {}, sandbox: false };
   const persisted = new Map<string, PersistedRecord>();
-  const registryFile = stateDir ? join(stateDir, "agents.json") : null;
 
   function persist(): void {
-    if (!registryFile || !stateDir) return;
+    if (!stateDir) return;
     const records: PersistedRecord[] = [...agents.values()].filter(agent => agent.sessionFile).map(agent => ({
       id: agent.id,
       role: agent.role,
@@ -223,51 +185,25 @@ export function createAgentManager({
       createdAt: agent.createdAt,
     }));
     for (const [id, record] of persisted) if (!records.some(item => item.id === id)) records.push(record);
-    if (!records.length && !existsSync(registryFile)) return;
-    mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-    const temp = `${registryFile}.${process.pid}.tmp`;
-    writeFileSync(temp, JSON.stringify({ version: 1, agents: records }, null, 2), { mode: 0o600 });
-    renameSync(temp, registryFile);
+    writeRegistry(stateDir, records);
   }
 
   function loadPersisted(): void {
-    if (!registryFile || !existsSync(registryFile)) return;
-    try {
-      const data: unknown = JSON.parse(readFileSync(registryFile, "utf8"));
-      if (!data || typeof data !== "object") return;
-      const parsed = data as { version?: unknown; agents?: unknown };
-      if (parsed.version !== 1 || !Array.isArray(parsed.agents)) return;
-      for (const raw of parsed.agents as unknown[]) {
-        if (!raw || typeof raw !== "object") continue;
-        const candidate = raw as Partial<PersistedRecord>;
-        if (typeof candidate.id !== "string" || typeof candidate.role !== "string" || !Object.hasOwn(roles, candidate.role)) continue;
-        if (typeof candidate.sessionFile !== "string" || !existsSync(candidate.sessionFile)) continue;
-        const record: PersistedRecord = {
-          id: candidate.id,
-          role: candidate.role as AgentRole,
-          sessionFile: candidate.sessionFile,
-          projectInstructions: typeof candidate.projectInstructions === "string" ? candidate.projectInstructions : undefined,
-          model: isModelRef(candidate.model) ? candidate.model : undefined,
-          task: typeof candidate.task === "string" ? candidate.task : undefined,
-          createdAt: typeof candidate.createdAt === "string" ? candidate.createdAt : new Date().toISOString(),
-        };
-        persisted.set(record.id, record);
-        if (!agents.has(record.id)) {
-          agents.set(record.id, {
-            ...record,
-            task: record.task ?? "",
-            createdAt: record.createdAt ?? new Date().toISOString(),
-            status: "disconnected",
-            pending: new Map(),
-            buffer: "",
-            steps: [],
-            result: "",
-            activity: "session available for resume",
-          });
-        }
+    for (const record of readRegistry(stateDir)) {
+      persisted.set(record.id, record);
+      if (!agents.has(record.id)) {
+        agents.set(record.id, {
+          ...record,
+          task: record.task ?? "",
+          createdAt: record.createdAt ?? new Date().toISOString(),
+          status: "disconnected",
+          pending: new Map(),
+          buffer: "",
+          steps: [],
+          result: "",
+          activity: "session available for resume",
+        });
       }
-    } catch {
-      /* Ignore a corrupt registry; do not delete it. */
     }
   }
 
@@ -353,6 +289,11 @@ export function createAgentManager({
       if (event.success) pending.resolve(event.data);
       else pending.reject(new Error(`Agent rejected ${event.command || "request"}.`));
     }
+    if (event.type === "message_start" && event.message?.role === "assistant") agent.result = "";
+    if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta" && typeof event.assistantMessageEvent.delta === "string") {
+      agent.result += event.assistantMessageEvent.delta;
+      onChange();
+    }
     if (event.type === "tool_execution_start") note(agent, `→ ${toolLabel(event.toolName ?? "", event.args ?? {})}`);
     if (event.type === "tool_execution_end") note(agent, `  ${resultLabel(event.result, Boolean(event.isError))}`);
     if (event.type === "message_end" && event.message?.role === "assistant") {
@@ -416,6 +357,7 @@ export function createAgentManager({
     if (agent.status === "running") throw new Error("Agent is already running; wait before sending another task.");
     if (agent.status !== "starting" && agent.status !== "completed") throw new Error("Agent cannot receive another task.");
     agent.status = "running";
+    agent.task = task;
     agent.result = "";
     agent.error = undefined;
     agent.lastStopReason = undefined;
@@ -431,13 +373,16 @@ export function createAgentManager({
     }
   }
 
+  function resolveAccess(role: string): Access {
+    return settings.roles[role]?.access ?? (["developer", "implementer"].includes(role) ? "write" : ["tester", "researcher"].includes(role) ? "shell" : "read");
+  }
+
   async function spawnAgent(options: StartOptions): Promise<AgentSnapshot> {
     const { id = randomUUID(), role, task, model, cwd, signal, projectInstructions = "", sessionFile, createdAt = new Date().toISOString() } = options;
     if (!Object.hasOwn(roles, role) || typeof task !== "string" || !task.trim() || task.length > MAX_TASK) throw new Error("Invalid role or task.");
     const resolved = childModel(settings, role, model);
     if (!resolved?.provider || !resolved?.id) throw new Error("No model is available for the subagent.");
-    const override = settings.roles[role] ?? {};
-    const access: Access = override.access ?? (["developer", "implementer"].includes(role) ? "write" : ["tester", "researcher"].includes(role) ? "shell" : "read");
+    const access = resolveAccess(role);
     const tools = TOOL_SETS[access].join(",");
     const childModelRef: ModelRef = { provider: resolved.provider, id: resolved.id };
     const writingRule = "For prose you write or revise, apply the unslop skill when available: be direct and specific, remove filler, and preserve meaning, evidence, quotations, and required style. Do not force prose editing onto unrelated tasks.";
@@ -536,6 +481,7 @@ export function createAgentManager({
 
   return {
     configure,
+    resolveAccess,
     resolveModel(role, parent) {
       return childModel(settings, role, parent);
     },
@@ -600,11 +546,9 @@ export function createAgentManager({
     close(id) {
       const agent = get(id);
       terminate(agent, "closed", "Agent closed.");
-      if (persisted.has(id)) {
-        persisted.delete(id);
-        persist();
-      }
+      persisted.delete(id);
       agents.delete(id);
+      persist();
       onChange();
     },
     closeAll({ preserve = false } = {}) {

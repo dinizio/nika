@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 async function promptWith(cwd, agent, home = cwd) {
   const requests = [];
@@ -47,6 +47,22 @@ test("Pi discovers project skills in .agents/skills, including symlinked ones", 
     await symlink(store, join(project, ".agents", "skills", "agents-directory-skill"));
     const body = await promptWith(project, agent);
     assert.match(body, /agents-directory-skill/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Pi discovers the subagent lifecycle skill only when the package is enabled", { timeout: 45000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "subagents-skill-"));
+  try {
+    const agent = join(dir, "agent"), project = join(dir, "project");
+    await mkdir(agent, { recursive: true });
+    await mkdir(project, { recursive: true });
+    const without = await promptWith(project, agent, dir);
+    assert.doesNotMatch(without, /subagent-lifecycle/);
+    await writeFile(join(agent, "settings.json"), JSON.stringify({ packages: [resolve("harness/plugins/subagents")] }));
+    const withPackage = await promptWith(project, agent, dir);
+    assert.match(withPackage, /subagent-lifecycle/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -56,18 +56,9 @@ export function formatAgentLine(agent: AgentView, width = 72): string {
 }
 
 export function formatAgentWidget(agents: AgentView[]): string[] | undefined {
-  const live = agents.filter(agent => agent.status !== "disconnected" && agent.status !== "closed");
+  const live = agents.filter(agent => agent.status === "running" || agent.status === "starting");
   if (!live.length) return undefined;
-  const running = live.filter(agent => agent.status === "running" || agent.status === "starting").length;
-  const completed = live.filter(agent => agent.status === "completed").length;
-  const failed = live.filter(agent => agent.status === "failed").length;
-  const saved = agents.filter(agent => agent.status === "disconnected" || agent.status === "closed").length;
-  const parts: string[] = [];
-  if (running) parts.push(`${running} running`);
-  if (completed) parts.push(`${completed} completed`);
-  if (failed) parts.push(`${failed} failed`);
-  if (saved) parts.push(`${saved} saved`);
-  const lines = [`subagents ${parts.join(" · ")}`];
+  const lines = [`subagents ${live.length} running`];
   for (const agent of live) lines.push(formatAgentLine(agent));
   return lines;
 }

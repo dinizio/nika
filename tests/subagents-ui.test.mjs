@@ -86,10 +86,8 @@ test("parent Pi widget shows each subagent tool step", { timeout: 45000 }, async
     assert.equal(events.some(event => event.type === "agent_settled"), true, stderr);
     assert.ok(texts.some(item => /grep login/.test(item)), text);
     assert.ok(texts.some(item => /auth\.service\.ts/.test(item)), text);
-    assert.match(text, /explorer/);
-    assert.match(text, /mock\/mock/);
-    assert.match(text, /subagents \d+ completed/);
-    assert.ok(text.split("\n").length <= 3, text);
+    assert.ok(texts.some(item => /explorer/.test(item) && /mock\/mock/.test(item)));
+    assert.equal(text, "", "the widget should disappear after completion");
   } finally {
     if (child && child.exitCode === null) {
       const closed = new Promise(resolve => child.once("close", resolve));
