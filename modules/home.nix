@@ -14,7 +14,7 @@ in
   options.nika.plugins = {
     peca.enable = lib.mkEnableOption "the PECA Pi package" // { default = true; };
     ddd.enable = lib.mkEnableOption "the DDD Pi package" // { default = true; };
-    team.enable = lib.mkEnableOption "the Nika delegation package" // { default = true; };
+    subagents.enable = lib.mkEnableOption "the Nika subagents plugin" // { default = true; };
   };
 
   options.nika.verifiers = lib.mkOption {
@@ -52,7 +52,7 @@ in
         ]
         ++ lib.optionals config.nika.plugins.peca.enable [ "${../harness/plugins/peca}" ]
         ++ lib.optionals config.nika.plugins.ddd.enable [ "${../harness/plugins/ddd}" ]
-        ++ lib.optionals config.nika.plugins.team.enable [ "${../harness/agents}" ];
+        ++ lib.optionals config.nika.plugins.subagents.enable [ "${../harness/plugins/subagents}" ];
       };
     };
 

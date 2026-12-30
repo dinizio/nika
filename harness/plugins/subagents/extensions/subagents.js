@@ -146,7 +146,7 @@ async function approveWrite(ctx, role, task, signal) {
 
 export default function (pi) {
   const manager = createAgentManager({ onUsage: usage => pi.appendUsage(usage) });
-  pi.on("before_agent_start", async event => { event.systemPromptOptions.sections.nika_team = rules; });
+  pi.on("before_agent_start", async event => { event.systemPromptOptions.sections.nika_subagents = rules; });
   pi.on("session_shutdown", async () => manager.closeAll());
   pi.registerTool({
     name: "nika_spawn_agent", label: "Start a Pi subagent",

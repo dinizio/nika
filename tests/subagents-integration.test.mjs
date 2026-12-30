@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAgentManager } from "../harness/agents/extensions/team.js";
+import { createAgentManager } from "../harness/plugins/subagents/extensions/subagents.js";
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function wait(manager, id) {
@@ -14,7 +14,7 @@ async function wait(manager, id) {
 }
 
 test("real Pi RPC subagent supports a follow-up with preserved context", { timeout: 45000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), "nika-team-integration-"));
+  const dir = await mkdtemp(join(tmpdir(), "nika-subagents-integration-"));
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = "";

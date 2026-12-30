@@ -1,10 +1,10 @@
 {
-  "name": "nika-team",
+  "name": "nika-subagents",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "keywords": ["pi-package"],
   "pi": {
-    "extensions": ["./extensions/team.js"]
+    "extensions": ["./extensions/subagents.js"]
   }
 }

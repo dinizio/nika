@@ -10,15 +10,23 @@ const reviewInstruction = [
   "If a known error has genuinely recurred, investigate whether the relevant memory was retrieved, accurate, applied, or contradicted, and whether the check was sufficient; a duplicate lesson alone does not prove recurrence. If no useful lesson exists, do not call the tool. Do not invent evidence, claim independent validation that did not occur, or claim a memory was saved without confirmation. Produce a complete final answer to the user, preserving the substance of your previous answer and correcting it if necessary.",
 ].join(" ");
 
+export function requestsReview(prompt = "") {
+  return /\b(wrong|incorrect|mistake|correction|feedback|remember|review|verify|corrige|corregir|incorrect[oa]|error|equivocaste|correcci[oó]n|recuerda|revisa|verifica|est[aá] mal)\b/i.test(prompt);
+}
+
 export default function (pi) {
   let reviewPending = false;
   let successfulRun = false;
+  let needsReview = false;
 
   pi.on("before_agent_start", async event => {
     event.systemPromptOptions.sections.nika_peca = policy;
     reviewPending = true;
     successfulRun = false;
+    needsReview = event.messageType === "user" && requestsReview(event.prompt);
   });
+
+  pi.on("tool_execution_end", async () => { needsReview = true; });
 
   pi.on("agent_end", async event => {
     const lastAssistant = [...event.messages].reverse().find(message => message.role === "assistant");
@@ -26,7 +34,7 @@ export default function (pi) {
   });
 
   pi.on("agent_before_settle", async event => {
-    if (!reviewPending || !successfulRun) return;
+    if (!reviewPending || !successfulRun || !needsReview) return;
     reviewPending = false;
     return {
       entries: [...event.entries, {
@@ -42,5 +50,6 @@ export default function (pi) {
   pi.on("agent_settled", async () => {
     reviewPending = false;
     successfulRun = false;
+    needsReview = false;
   });
 }

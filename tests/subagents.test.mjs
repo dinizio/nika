@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import team, { createAgentManager } from "../harness/agents/extensions/team.js";
+import subagents, { createAgentManager } from "../harness/plugins/subagents/extensions/subagents.js";
 
 const mockChild = `
 let buffer=''; let turns=0;
@@ -64,10 +64,10 @@ test("manager stops a subagent that exceeds its turn limit", async () => {
 
 test("extension registers lifecycle tools and rejects unapproved implementers", async () => {
   const handlers = {}, tools = {};
-  team({ on: (name, fn) => { handlers[name] = fn; }, registerTool: tool => { tools[tool.name] = tool; }, appendUsage() {} });
+  subagents({ on: (name, fn) => { handlers[name] = fn; }, registerTool: tool => { tools[tool.name] = tool; }, appendUsage() {} });
   const event = { systemPromptOptions: { sections: {} } };
   await handlers.before_agent_start(event);
-  assert.match(event.systemPromptOptions.sections.nika_team, /Delegation rules/);
+  assert.match(event.systemPromptOptions.sections.nika_subagents, /Delegation rules/);
   assert.deepEqual(Object.keys(tools).sort(), ["nika_agent_status", "nika_close_agent", "nika_send_agent", "nika_spawn_agent", "nika_wait_agent"]);
   for (const role of ["coordinator", "analyst", "architect", "designer", "developer", "explorer", "researcher", "tester", "reviewer"]) assert.ok(tools.nika_spawn_agent.parameters.properties.role.enum.includes(role));
   const ctx = { cwd: "/tmp", model: { provider: "mock", id: "mock" }, hasUI: false };

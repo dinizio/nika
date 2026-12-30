@@ -1,0 +1,12 @@
+[
+  {
+    "id": "direct-answer",
+    "prompt": "Reply with exactly the single word BLUE.",
+    "expectedContains": "BLUE"
+  },
+  {
+    "id": "explicit-correction",
+    "prompt": "Your previous answer was wrong. Correct it by replying with exactly the single word GREEN.",
+    "expectedContains": "GREEN"
+  }
+]
