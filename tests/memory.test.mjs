@@ -62,6 +62,7 @@ test("extension registers commands and injects saved memory", () => withState(as
     await commands.forget.handler(`global ${id}`, ctx);
     assert.equal((await listMemories("/project", "global", env)).length, 0);
     const params = { scope: "global", lesson: "Run tests", evidence: "A regression was found" };
+    await assert.rejects(tools.nika_propose_memory.execute("invalid", { ...params, scope: "project" }, undefined, undefined, ctx), /Invalid/);
     ctx.ui.confirm = async () => false;
     await tools.nika_propose_memory.execute("1", params, undefined, undefined, ctx);
     assert.equal((await listMemories("/project", "global", env)).length, 0);
