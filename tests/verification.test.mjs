@@ -52,6 +52,25 @@ test("parallel verifiers run concurrently while serial verifiers keep their orde
   }
 });
 
+test("a failing parallel verifier surfaces its error without leaving the batch hanging", async () => {
+  const tools = {};
+  const pi = {
+    registerTool: value => { tools[value.name] = value; },
+    exec: async (command) => {
+      if (command.endsWith("/bad")) throw new Error("command exploded");
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+  registerVerifiers(pi, {
+    good: { command: "/nix/store/example/good", args: [], timeout: 5, parallel: true },
+    bad: { command: "/nix/store/example/bad", args: [], timeout: 5, parallel: true },
+  }, process.env);
+  await assert.rejects(
+    tools.learning_baseline.execute("1", { lesson: "boom", original: ["good", "bad"], regression: [], newCases: ["good"] }, undefined, undefined, { cwd: "/tmp" }),
+    /command exploded/,
+  );
+});
+
 test("verifiers run only fixed configured commands and report actual results", async () => {
   const { tools, calls } = setup(() => ({ code: 0, stdout: "ok", stderr: "" }));
   const result = await tools.run_verifier.execute("id", { name: "original" }, undefined, undefined, { cwd: "/tmp" });

@@ -79,8 +79,11 @@ export function registerVerifiers(pi, verifiers, env = process.env) {
     const limit = concurrencyLimit(env);
     for (let index = 0; index < parallelNames.length; index += limit) {
       const batch = parallelNames.slice(index, index + limit);
-      const settled = await Promise.all(batch.map(async name => [name, (await runOne(name, ctx.cwd, signal)).details]));
-      for (const [name, result] of settled) details.set(name, result);
+      const settled = await Promise.allSettled(batch.map(async name => [name, (await runOne(name, ctx.cwd, signal)).details]));
+      for (const outcome of settled) {
+        if (outcome.status === "rejected") throw outcome.reason;
+        details.set(outcome.value[0], outcome.value[1]);
+      }
     }
     const results = {};
     for (const category of categories) {
