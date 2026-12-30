@@ -66,7 +66,9 @@ in
       };
     };
 
-    home.file = lib.genAttrs (map (name: ".pi/agent/skills/${name}") skillNames)
+    # Global skills live in ~/.agents/skills so that Pi and any other client
+    # that follows the Agent Skills specification discover the same files.
+    home.file = lib.genAttrs (map (name: ".agents/skills/${name}") skillNames)
       (path: { source = skillRoot + "/${builtins.baseNameOf path}"; })
       // {
         ".config/harness/plugins.json".source = pkgs.writeText "harness-plugins.json" (builtins.toJSON config.harness.settings);

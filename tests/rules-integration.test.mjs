@@ -40,7 +40,7 @@ test("Pi injects trusted project rules and withholds them without trust", { time
     await writeFile(join(project, ".pi/settings.json"), "{}");
     await writeFile(join(project, ".agents/rules/required.md"), "Always follow the violet rule.");
     await writeFile(join(agent, "models.json"), JSON.stringify({ providers: { mock: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: "openai-completions", apiKey: "local-test", models: [{ id: "mock" }] } } }));
-    const args = ["--agent-dir", agent, "--provider", "mock", "--model", "mock", "--no-session", "--no-extensions", "--no-skills", "--no-mcp", "-e", resolve("harness/plugins/rules/extensions/rules.js")];
+    const args = ["--agent-dir", agent, "--provider", "mock", "--model", "mock", "--no-session", "--no-extensions", "--no-skills", "--no-mcp", "-e", resolve("harness/plugins/rules/extensions/rules.ts")];
     const env = { ...process.env, HOME: dir, XDG_STATE_HOME: join(dir, "state") };
     await run([...args, "--approve", "-p", "Hello"], project, env);
     await run([...args, "--no-approve", "-p", "Hello"], project, env);

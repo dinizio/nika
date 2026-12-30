@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAgentManager } from "../harness/plugins/subagents/extensions/subagents.js";
+import { createAgentManager } from "../harness/plugins/subagents/extensions/subagents.ts";
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function wait(manager, id) {

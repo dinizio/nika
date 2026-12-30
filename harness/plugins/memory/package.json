@@ -8,7 +8,7 @@
   ],
   "pi": {
     "extensions": [
-      "./extensions/memory.js"
+      "./extensions/memory.ts"
     ],
     "prompts": [
       "./prompts"

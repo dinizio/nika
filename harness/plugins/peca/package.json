@@ -8,7 +8,7 @@
   ],
   "pi": {
     "extensions": [
-      "./extensions/peca.js"
+      "./extensions/peca.ts"
     ],
     "skills": [
       "./skills"
