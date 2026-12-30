@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
-const rulePath = join(root, ".pi", "rules", "measure-before-claiming-speedups.md");
+const rulePath = join(root, ".agents", "rules", "measure-before-claiming-speedups.md");
 
 test("the project rule that requires measured performance numbers exists in the repository", () => {
   assert.ok(existsSync(rulePath), `missing project rule: ${rulePath}`);

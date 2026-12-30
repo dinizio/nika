@@ -44,9 +44,9 @@ async function benchRules(files, events) {
   const cwd = mkdtempSync(join(tmpdir(), "perf-rules-"));
   try {
     execFileSync("git", ["init", "-q", cwd]);
-    mkdirSync(join(cwd, ".pi", "rules"), { recursive: true });
+    mkdirSync(join(cwd, ".agents", "rules"), { recursive: true });
     for (let index = 0; index < files; index++) {
-      writeFileSync(join(cwd, ".pi", "rules", `rule-${index}.md`), `Rule ${index}. Always verify the change.\n`);
+      writeFileSync(join(cwd, ".agents", "rules", `rule-${index}.md`), `Rule ${index}. Always verify the change.\n`);
     }
     const handlers = {}, events_ = {};
     rulesExtension({ on: (name, fn) => { handlers[name] = fn; }, registerCommand: () => {}, events: { on: () => {}, emit: () => {} } });

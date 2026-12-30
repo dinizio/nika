@@ -100,7 +100,7 @@ function parseRuleCached(relativePath, path, stats) {
 
 export function readProjectRules(cwd, { root: knownRoot } = {}) {
   const root = knownRoot ?? projectRoot(cwd);
-  const configDir = join(root, ".pi");
+  const configDir = join(root, ".agents");
   const dir = join(configDir, "rules");
   try {
     if (lstatSync(configDir).isSymbolicLink() || lstatSync(dir).isSymbolicLink()) throw new Error("Project rule directories must not be symbolic links.");
@@ -123,7 +123,7 @@ export function readProjectRules(cwd, { root: knownRoot } = {}) {
       total += size;
       if (size > MAX_FILE_BYTES || total > MAX_BYTES) throw new Error("Project rule size limit exceeded.");
       const relativePath = relative(root, path).split("\\").join("/");
-      const name = relativePath.replace(/^\.pi\/rules\//, "").replace(/\.(md|mdc)$/, "");
+      const name = relativePath.replace(/^\.agents\/rules\//, "").replace(/\.(md|mdc)$/, "");
       const parsed = parseRuleCached(relativePath, path, stats);
       rules.push({ name, path: relativePath, ...parsed });
     }
@@ -245,21 +245,20 @@ export default function (pi) {
   pi.registerTool?.({
     name: "propose_project_rule",
     label: "Propose a project rule",
-    description: "Propose a durable project instruction after an approved correction or verified repeated mistake. Requires interactive approval and writes a new .pi/rules/<name>.md in the trusted active project. Never overwrites an existing rule or includes secrets.",
+    description: "Propose a durable project instruction after an approved correction or verified repeated mistake. Requires interactive approval and writes a new .agents/rules/<name>.md in the trusted active project. Never overwrites an existing rule or includes secrets.",
     parameters: { type: "object", properties: { name: { type: "string", pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$", maxLength: 64 }, content: { type: "string", minLength: 1, maxLength: 4096 } }, required: ["name", "content"], additionalProperties: false },
     async execute(_id, params, signal, _update, ctx) {
       if (signal?.aborted || !ctx.hasUI) return { content: [{ type: "text", text: "Not saved: interactive approval is required." }], details: {} };
       if (!ctx.isProjectTrusted()) throw new Error("Project rules require Pi project trust before saving.");
       if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(params.name) || !params.content.trim() || params.content.length > 4096) throw new Error("Invalid rule name or content.");
       const result = readProjectRules(ctx.cwd);
-      if (!result.exists && !existsSync(join(result.root, ".pi"))) throw new Error("The project .pi directory is missing. Create .pi/settings.json first.");
-      const target = join(result.root, ".pi", "rules", `${params.name}.md`);
+      const target = join(result.root, ".agents", "rules", `${params.name}.md`);
       if (existsSync(target)) throw new Error("A rule with that name already exists; review it manually.");
-      const approved = await ctx.ui.confirm("Save this project rule?", `File: .pi/rules/${params.name}.md\n\n${params.content}`);
+      const approved = await ctx.ui.confirm("Save this project rule?", `File: .agents/rules/${params.name}.md\n\n${params.content}`);
       if (!approved || signal?.aborted) return { content: [{ type: "text", text: "Not saved." }], details: {} };
-      mkdirSync(join(result.root, ".pi", "rules"), { recursive: true });
+      mkdirSync(join(result.root, ".agents", "rules"), { recursive: true });
       writeFileSync(target, `${params.content.trim()}\n`, { flag: "wx", mode: 0o644 });
-      return { content: [{ type: "text", text: `Saved project rule .pi/rules/${params.name}.md` }], details: { path: `.pi/rules/${params.name}.md` } };
+      return { content: [{ type: "text", text: `Saved project rule .agents/rules/${params.name}.md` }], details: { path: `.agents/rules/${params.name}.md` } };
     },
   });
   pi.registerCommand("rules", {
