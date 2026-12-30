@@ -88,7 +88,7 @@ test("parent Pi widget shows each subagent tool step", { timeout: 45000 }, async
     assert.ok(texts.some(item => /auth\.service\.ts/.test(item)), text);
     assert.match(text, /explorer/);
     assert.match(text, /mock\/mock/);
-    assert.match(text, /subagents \d+\/\d+/);
+    assert.match(text, /subagents \d+ completed/);
     assert.ok(text.split("\n").length <= 3, text);
   } finally {
     if (child && child.exitCode === null) {

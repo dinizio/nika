@@ -38,8 +38,15 @@ export function currentStep(agent: AgentView): string {
   return steps.at(-1) || agent.activity || agent.error || "";
 }
 
+export function statusMark(status: string): string {
+  if (status === "running" || status === "starting") return "●";
+  if (status === "completed") return "✓";
+  if (status === "failed") return "✖";
+  return "○";
+}
+
 export function formatAgentLine(agent: AgentView, width = 72): string {
-  const mark = agent.status === "running" || agent.status === "starting" ? "●" : agent.status === "failed" ? "✖" : "○";
+  const mark = statusMark(agent.status);
   const head = `${mark} ${agent.role}  ${agent.status}  ${modelLabel(agent.model)}`;
   const step = String(currentStep(agent)).replace(/^\s+/, "").replace(/^→\s*/, "");
   if (!step) return clipText(head, width);
@@ -48,14 +55,20 @@ export function formatAgentLine(agent: AgentView, width = 72): string {
   return `${head}  ${clipText(step, room)}`;
 }
 
-export function formatAgentWidget(agents: AgentView[], slots: { limit?: number } = {}): string[] | undefined {
-  const live = agents.filter(agent => agent.status !== "disconnected");
+export function formatAgentWidget(agents: AgentView[]): string[] | undefined {
+  const live = agents.filter(agent => agent.status !== "disconnected" && agent.status !== "closed");
   if (!live.length) return undefined;
-  const limit = Number.isInteger(slots.limit) ? (slots.limit as number) : live.length;
   const running = live.filter(agent => agent.status === "running" || agent.status === "starting").length;
-  const lines = [`subagents ${live.length}/${limit}${running ? ` · ${running} running` : ""}`];
-  for (const agent of live.slice(0, 4)) lines.push(formatAgentLine(agent));
-  if (live.length > 4) lines.push(`+${live.length - 4} more · /subagents`);
+  const completed = live.filter(agent => agent.status === "completed").length;
+  const failed = live.filter(agent => agent.status === "failed").length;
+  const saved = agents.filter(agent => agent.status === "disconnected" || agent.status === "closed").length;
+  const parts: string[] = [];
+  if (running) parts.push(`${running} running`);
+  if (completed) parts.push(`${completed} completed`);
+  if (failed) parts.push(`${failed} failed`);
+  if (saved) parts.push(`${saved} saved`);
+  const lines = [`subagents ${parts.join(" · ")}`];
+  for (const agent of live) lines.push(formatAgentLine(agent));
   return lines;
 }
 
@@ -75,6 +88,7 @@ export function formatAgentList(agents: AgentView[]): string {
 function paint(line: string, theme: Theme): string {
   if (line.startsWith("✖")) return theme.fg("error", line);
   if (line.startsWith("●") || line.startsWith("subagents ")) return theme.fg("accent", line);
+  if (line.startsWith("✓")) return theme.fg("success", line);
   return theme.fg("dim", line);
 }
 
