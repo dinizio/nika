@@ -46,7 +46,7 @@ export function formatAgentWidget(agents, slots = {}) {
   const running = live.filter(agent => agent.status === "running" || agent.status === "starting").length;
   const lines = [`agents ${live.length}/${limit}${running ? ` · ${running} running` : ""}`];
   for (const agent of live.slice(0, 4)) lines.push(formatAgentLine(agent));
-  if (live.length > 4) lines.push(`+${live.length - 4} more · /agents`);
+  if (live.length > 4) lines.push(`+${live.length - 4} more · /subagents`);
   return lines;
 }
 

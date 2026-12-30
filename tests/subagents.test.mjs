@@ -97,7 +97,7 @@ test("extension registers lifecycle tools and rejects unapproved implementers", 
   await handlers.before_agent_start(event);
   assert.match(event.systemPromptOptions.sections.subagents, /Delegation rules/);
   assert.deepEqual(Object.keys(tools).sort(), ["agent_status", "close_agent", "resume_agent", "send_agent", "spawn_agent", "wait_agent"]);
-  assert.equal(typeof commands.agents.handler, "function");
+  assert.equal(typeof commands.subagents.handler, "function");
   const theme = { fg: (_color, text) => text };
   const view = tools.spawn_agent.renderResult({ details: { role: "explorer", status: "completed", model: { provider: "xai", id: "grok-4.7" }, activity: "reading", result: "full report" } }, { expanded: false }, theme);
   const rendered = view.render(48).join("\n");

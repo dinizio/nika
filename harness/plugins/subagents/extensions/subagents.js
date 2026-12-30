@@ -69,7 +69,7 @@ export default function (pi) {
   pi.on("before_agent_start", async event => { event.systemPromptOptions.sections.subagents = rules; });
   pi.on("session_start", async (_event, ctx) => { ui = ctx; refresh(); });
   pi.on("session_shutdown", async () => { manager.closeAll({ preserve: true }); ui?.ui?.setWidget("subagents", undefined); ui?.ui?.setStatus?.("subagents", undefined); ui = undefined; });
-  pi.registerCommand("agents", {
+  pi.registerCommand("subagents", {
     description: "Show active subagents, the model each one is using, and what it is doing",
     handler: async (_args, ctx) => {
       ui = ctx;
