@@ -8,7 +8,7 @@
   ],
   "pi": {
     "extensions": [
-      "./extensions/subagents.js"
+      "./extensions/subagents.ts"
     ]
   },
   "harness": {

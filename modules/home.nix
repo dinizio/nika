@@ -34,6 +34,11 @@ in
         command = lib.mkOption { type = lib.types.str; description = "Absolute executable path in the Nix store."; };
         args = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
         timeout = lib.mkOption { type = lib.types.ints.between 1 120; default = 30; };
+        parallel = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Run this verifier concurrently with other parallel verifiers of the same suite. Enable only when the command is safe to run at the same time as the others.";
+        };
       };
     });
   };

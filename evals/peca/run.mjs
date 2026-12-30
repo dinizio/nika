@@ -45,10 +45,10 @@ export async function evaluate(tasks, options = {}) {
     for (const task of tasks) {
       for (let i = 0; i < trial; i++) {
         for (const variant of (i % 2 ? ["peca", "control"] : ["control", "peca"])) {
-          const args = ["--mode", "json", "--no-session", "--no-extensions", "--no-skills", "--no-mcp", "--no-tools", "-e", join(root, "harness/plugins/memory/extensions/memory.js")];
+          const args = ["--mode", "json", "--no-session", "--no-extensions", "--no-skills", "--no-mcp", "--no-tools", "-e", join(root, "harness/plugins/memory/extensions/memory.ts")];
           if (options.agentDir) args.push("--agent-dir", options.agentDir);
           if (options.provider && options.model) args.push("--provider", options.provider, "--model", options.model);
-          if (variant === "peca") args.push("-e", join(root, "harness/plugins/peca/extensions/peca.js"));
+          if (variant === "peca") args.push("-e", join(root, "harness/plugins/peca/extensions/peca.ts"));
           args.push("-p", "--", task.prompt);
           const start = performance.now();
           try {
