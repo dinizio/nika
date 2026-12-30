@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, rm, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-async function promptWith(cwd, agent) {
+async function promptWith(cwd, agent, home = cwd) {
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = "";
@@ -24,7 +24,7 @@ async function promptWith(cwd, agent) {
   const args = ["--agent-dir", agent, "--provider", "mock", "--model", "mock", "--no-session", "--no-extensions", "--no-mcp", "-p", "Hello"];
   try {
     await new Promise((resolve, reject) => {
-      const child = spawn("pi", args, { cwd, env: { ...process.env, HOME: cwd, XDG_STATE_HOME: join(cwd, "state") }, stdio: ["ignore", "ignore", "pipe"] });
+      const child = spawn("pi", args, { cwd, env: { ...process.env, HOME: home, XDG_STATE_HOME: join(cwd, "state") }, stdio: ["ignore", "ignore", "pipe"] });
       let stderr = "";
       child.stderr.on("data", chunk => { stderr += chunk; });
       child.on("close", code => code === 0 ? resolve() : reject(new Error(stderr)));
@@ -47,6 +47,23 @@ test("Pi discovers project skills in .agents/skills, including symlinked ones", 
     await symlink(store, join(project, ".agents", "skills", "agents-directory-skill"));
     const body = await promptWith(project, agent);
     assert.match(body, /agents-directory-skill/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Pi discovers global skills in ~/.agents/skills, including symlinked ones", { timeout: 45000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "global-skills-location-"));
+  try {
+    const home = join(dir, "home"), agent = join(home, ".pi", "agent"), project = join(dir, "project"), store = join(dir, "store-skill");
+    await mkdir(agent, { recursive: true });
+    await mkdir(join(home, ".agents", "skills"), { recursive: true });
+    await mkdir(project, { recursive: true });
+    await mkdir(store, { recursive: true });
+    await writeFile(join(store, "SKILL.md"), "---\nname: global-agents-skill\ndescription: Global skill in the agents directory used to verify skill discovery locations.\n---\n\nBody.\n");
+    await symlink(store, join(home, ".agents", "skills", "global-agents-skill"));
+    const body = await promptWith(project, agent, home);
+    assert.match(body, /global-agents-skill/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
