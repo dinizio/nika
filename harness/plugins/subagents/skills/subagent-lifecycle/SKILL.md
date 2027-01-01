@@ -25,7 +25,7 @@ Reuse suitable subagents and control their work without losing context or misrep
 
 ## Constraints
 
-- Shell-capable access requires interactive user approval. Role access can be overridden in configuration; do not assume a role is always read-only. The tools enforce approval based on configured access, and sandboxing is platform- and configuration-dependent.
+- Role access can be overridden in configuration; do not assume a role is always read-only. Sandboxing is platform- and configuration-dependent.
 - `send_agent` keeps the existing child model and in-memory conversation. `resume_agent` starts a new process using the saved session and the current parent model or role override.
 - Session history and reports may not be fully shown after a restart. Shared registry updates and simultaneous resumes are not coordinated across parent processes. Do not assume a saved entry is inactive or safe to resume in parallel with another parent.
 - On parent shutdown, the plugin stops its managed child processes and retains available session records for later resumption. Do not claim the process continues running.
