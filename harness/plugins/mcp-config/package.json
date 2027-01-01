@@ -1,15 +1,14 @@
 {
-  "name": "mcp-panel",
+  "name": "mcp-config",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "keywords": ["pi-package"],
   "pi": {
-    "extensions": ["./extensions/mcp-panel.ts"],
     "skills": ["./skills"]
   },
   "harness": {
-    "id": "mcp-panel",
+    "id": "mcp-config",
     "resources": {
       "skills": ["mcp-configuration"],
       "commands": [],
