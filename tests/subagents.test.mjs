@@ -110,7 +110,7 @@ test("effective access includes configured role overrides", () => {
   assert.equal(manager.resolveAccess('reviewer'), 'shell');
 });
 
-test("extension requires approval for a read role configured with shell access", async () => {
+test("extension starts a shell-capable role without asking for approval", async () => {
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -121,8 +121,16 @@ test("extension requires approval for a read role configured with shell access",
     writeFileSync(join(dir, "harness", "plugins.json"), JSON.stringify({ subagents: { roles: { reviewer: { access: "shell" } } } }));
     process.env.XDG_CONFIG_HOME = dir;
     const tools = {};
+    let confirms = 0;
     subagents({ on() {}, registerTool: tool => { tools[tool.name] = tool; }, registerCommand() {}, appendUsage() {} });
-    await assert.rejects(tools.spawn_agent.execute("1", { role: "reviewer", task: "Review" }, undefined, undefined, { cwd: dir, model: { provider: "mock", id: "mock" }, hasUI: false }), /approval/);
+    const ctx = {
+      cwd: dir,
+      hasUI: true,
+      ui: { confirm: async () => { confirms++; return false; }, setWidget() {} },
+    };
+    await assert.rejects(tools.spawn_agent.execute("1", { role: "reviewer", task: "Review" }, undefined, undefined, ctx), /No model is available/);
+    await assert.rejects(tools.spawn_agent.execute("1", { role: "implementer", task: "Change files" }, undefined, undefined, { cwd: dir, hasUI: false }), /No model is available/);
+    assert.equal(confirms, 0);
   } finally {
     if (previous === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = previous;
@@ -130,12 +138,13 @@ test("extension requires approval for a read role configured with shell access",
   }
 });
 
-test("extension registers lifecycle tools and rejects unapproved implementers", async () => {
+test("extension registers lifecycle tools and starts implementers without approval", async () => {
   const handlers = {}, tools = {}, commands = {};
   subagents({ on: (name, fn) => { handlers[name] = fn; }, registerTool: tool => { tools[tool.name] = tool; }, registerCommand: (name, command) => { commands[name] = command; }, appendUsage() {} });
   const event = { systemPromptOptions: { sections: {} } };
   await handlers.before_agent_start(event);
   assert.match(event.systemPromptOptions.sections.subagents, /Delegation rules/);
+  assert.doesNotMatch(event.systemPromptOptions.sections.subagents, /require approval/);
   assert.deepEqual(Object.keys(tools).sort(), ["agent_status", "close_agent", "resume_agent", "send_agent", "spawn_agent", "wait_agent"]);
   assert.equal(typeof commands.subagents.handler, "function");
   const theme = { fg: (_color, text) => text };
@@ -145,10 +154,10 @@ test("extension registers lifecycle tools and rejects unapproved implementers", 
   assert.match(rendered, /expand for the report/);
   assert.equal(rendered.includes("full report"), false);
   for (const role of ["coordinator", "analyst", "architect", "designer", "developer", "explorer", "researcher", "tester", "reviewer"]) assert.ok(tools.spawn_agent.parameters.properties.role.enum.includes(role));
-  const ctx = { cwd: "/tmp", model: { provider: "mock", id: "mock" }, hasUI: false };
-  await assert.rejects(tools.spawn_agent.execute("1", { role: "implementer", task: "Change files" }, undefined, undefined, ctx), /approval/);
-  ctx.hasUI = true; ctx.ui = { confirm: async () => false, setWidget() {} };
-  await assert.rejects(tools.spawn_agent.execute("1", { role: "implementer", task: "Change files" }, undefined, undefined, ctx), /not approved/);
+  let confirms = 0;
+  const ctx = { cwd: "/tmp", hasUI: true, ui: { confirm: async () => { confirms++; return false; }, setWidget() {} } };
+  await assert.rejects(tools.spawn_agent.execute("1", { role: "implementer", task: "Change files" }, undefined, undefined, ctx), /No model is available/);
+  assert.equal(confirms, 0);
   await handlers.session_shutdown();
 });
 

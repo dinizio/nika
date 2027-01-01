@@ -26,7 +26,6 @@ import {
   MAX_TASK,
   roles,
   type AgentManager,
-  type Access,
 } from "./manager.ts";
 import { SubagentsPanel, type PanelAction } from "./panel.ts";
 import { ROLE_NAMES, type AgentSnapshot, type AgentView, type ModelRef } from "./types.ts";
@@ -110,23 +109,6 @@ function renderResult(result: AgentToolResult<unknown>, options: ToolRenderResul
     }
     return lines;
   });
-}
-
-async function approveWrite(
-  ctx: ExtensionContext,
-  role: string,
-  task: string,
-  signal: AbortSignal | undefined,
-  model: ModelRef | undefined,
-  access: Access,
-): Promise<void> {
-  if (access === "read") return;
-  if (!ctx.hasUI) throw new Error("Shell-capable delegation requires interactive user approval.");
-  const approved = await ctx.ui.confirm(
-    `Allow ${role} subagent?`,
-    `Model: ${modelLabel(model)}\nThe agent can execute commands and change files in ${ctx.cwd}. Sandboxing depends on platform and configuration.\n\nTask: ${clipText(task, 240)}`,
-  );
-  if (!approved || signal?.aborted) throw new Error("Shell-capable delegation was not approved.");
 }
 
 interface RulesRequest {
@@ -227,9 +209,7 @@ export default function (pi: ExtensionAPI): void {
         }
         const task = await ctx.ui.input(`Continue ${agent.role}`, "Follow-up task for this subagent");
         if (!task?.trim()) continue;
-        const model = agent.model ?? manager.resolveModel(agent.role, ctx.model);
         try {
-          await approveWrite(ctx, agent.role, task, undefined, model, manager.resolveAccess(agent.role));
           if (agent.status === "starting") {
             ctx.ui.notify("Agent is still starting; wait before sending another task.", "warning");
           } else if (agent.status === "running" || agent.status === "completed") {
@@ -249,15 +229,12 @@ export default function (pi: ExtensionAPI): void {
   pi.registerTool<typeof spawnParameters, AgentSnapshot>({
     name: "spawn_agent",
     label: "Start a Pi subagent",
-    description: "Start an independent Pi agent and return its ID. The child uses the current session model unless that role has a model override. Include relevant task context; agents do not receive the conversation. Shell-capable roles require approval.",
+    description: "Start an independent Pi agent and return its ID. The child uses the current session model unless that role has a model override. Include relevant task context; agents do not receive the conversation.",
     parameters: spawnParameters,
     renderCall: renderCall("spawn"),
     renderResult,
     async execute(_id, params, signal, _update, ctx) {
       ui = ctx;
-      if (signal?.aborted) throw new Error("Delegation cancelled.");
-      const model = manager.resolveModel(params.role, ctx.model);
-      await approveWrite(ctx, params.role, params.task, signal, model, manager.resolveAccess(params.role));
       if (signal?.aborted) throw new Error("Delegation cancelled.");
       const projectRules: RulesRequest = {};
       pi.events?.emit("rules:request", projectRules);
@@ -292,14 +269,12 @@ export default function (pi: ExtensionAPI): void {
   pi.registerTool<typeof sendParameters, AgentSnapshot>({
     name: "send_agent",
     label: "Send a follow-up to a Pi subagent",
-    description: "Steer a running subagent or send a new task to a completed one, preserving its in-memory conversation. The same child model is used. Shell-capable roles require approval.",
+    description: "Steer a running subagent or send a new task to a completed one, preserving its in-memory conversation. The same child model is used.",
     parameters: sendParameters,
     renderCall: renderCall("send"),
     renderResult,
     async execute(_id, params, signal, _update, ctx) {
       ui = ctx;
-      const current = manager.status(params.id);
-      await approveWrite(ctx, current.role, params.task, signal, current.model, manager.resolveAccess(current.role));
       if (signal?.aborted) throw new Error("Delegation cancelled.");
       const info = await manager.send(params.id, params.task);
       return textResult(formatAgentReport(info), info);
@@ -309,15 +284,12 @@ export default function (pi: ExtensionAPI): void {
   pi.registerTool<typeof resumeParameters, AgentSnapshot>({
     name: "resume_agent",
     label: "Resume a saved Pi subagent",
-    description: "Reopen a persisted subagent session with a new task after the parent or child closed. Uses the current session model unless that role has an override. Shell-capable roles require approval.",
+    description: "Reopen a persisted subagent session with a new task after the parent or child closed. Uses the current session model unless that role has an override.",
     parameters: resumeParameters,
     renderCall: renderCall("resume"),
     renderResult,
     async execute(_id, params, signal, _update, ctx) {
       ui = ctx;
-      const current = manager.status(params.id);
-      const model = manager.resolveModel(current.role, ctx.model);
-      await approveWrite(ctx, current.role, params.task, signal, model, manager.resolveAccess(current.role));
       if (signal?.aborted) throw new Error("Delegation cancelled.");
       const info = await manager.resume(params.id, { task: params.task, cwd: ctx.cwd, model: ctx.model, signal });
       return textResult(formatAgentReport(info), info);
