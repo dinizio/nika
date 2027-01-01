@@ -1,0 +1,24 @@
+{
+  "name": "web-search",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "web-search"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "harness": {
+    "id": "web-search",
+    "description": "Provider-native web search using the current Pi model.",
+    "resources": {
+      "commands": [
+        "web_search"
+      ]
+    }
+  }
+}
