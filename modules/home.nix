@@ -56,9 +56,8 @@ in
         defaultThinkingLevel = "medium";
         enableSkillCommands = true;
         extensions = [ "+builtin:mcp" ];
-        # Default to Nix-provided local plugin packages only. Runtime npm/Bun
-        # package installation is intentionally not enabled here.
-        packages = [ ]
+        npmCommand = [ "${pkgs.bun}/bin/bun" ];
+        packages = [ "npm:pi-web-access@0.48.0" ]
           ++ lib.concatLists (map
             (name: lib.optional config.harness.plugins.${name}.enable "${pluginRoot}/${name}")
             pluginNames)

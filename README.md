@@ -24,6 +24,10 @@ Pi reads project resources from two different roots, and the difference is a tru
 
 Personal skills belong in `skills/` and are installed to `~/.agents/skills/`. Harness plugins ship their own skills inside their package directory, so Pi loads them through the package.
 
+## Web access
+
+Pi installs `pi-web-access@0.48.0` from npm on startup using the Nix-provided Bun executable. The first install requires registry access; Pi can use the installed package offline afterward. Configure search providers and credentials in `pi-web-access` as needed.
+
 ## Development
 
 ```bash

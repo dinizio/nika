@@ -17,10 +17,6 @@
           homeModule
           ({ lib, ... }: {
             options = {
-              harness.plugins = lib.mkOption { type = lib.types.attrsOf (lib.types.submodule { options.enable = lib.mkOption { type = lib.types.bool; default = true; }; }); default = { }; };
-              harness.extraPackages = lib.mkOption { type = lib.types.listOf lib.types.package; default = [ ]; };
-              harness.settings = lib.mkOption { type = lib.types.attrsOf lib.types.anything; default = { }; };
-              harness.verifiers = lib.mkOption { type = lib.types.attrsOf lib.types.anything; default = { }; };
               programs.pi = lib.mkOption { type = lib.types.attrs; default = { }; };
               home.file = lib.mkOption { type = lib.types.attrs; default = { }; };
               assertions = lib.mkOption { type = lib.types.list; default = [ ]; };
@@ -36,7 +32,13 @@
         pi-coding-agent = piPackage;
       };
 
-      checks.${system}.skills-live-in-agents-directory = pkgs.runCommand "skills-live-in-agents-directory"
+      checks.${system} = {
+        web-access-package =
+          assert builtins.elem "npm:pi-web-access@0.48.0" emptyHome.config.programs.pi.coding-agent.settings.packages;
+          assert !(builtins.hasAttr "web-search" emptyHome.config.harness.plugins);
+          pkgs.runCommand "web-access-package" { } "touch $out";
+
+        skills-live-in-agents-directory = pkgs.runCommand "skills-live-in-agents-directory"
         { listing = pkgs.writeText "skill-files.txt" (pkgs.lib.concatStringsSep "\n" skillFiles); } ''
         if [ ! -s "$listing" ]; then
           echo "no skill files were installed" >&2
@@ -50,6 +52,7 @@
         done < "$listing"
         touch "$out"
       '';
+      };
 
       homeManagerModules.default = { ... }: {
         imports = [ pi.homeModules.default ./modules/home.nix ];
