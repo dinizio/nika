@@ -44,8 +44,6 @@ in
   };
 
   config = {
-    home.packages = [ (pkgs.callPackage ../packages/tailscale-mcp { }) ];
-
     assertions = lib.mapAttrsToList (name: verifier: {
       assertion = builtins.match "[a-zA-Z0-9_-]+" name != null && lib.hasPrefix "/nix/store/" verifier.command;
       message = "Verifier names must be alphanumeric (plus _ or -), and commands must use /nix/store/ paths.";

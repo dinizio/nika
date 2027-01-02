@@ -1,8 +1,0 @@
-{
-  "name": "nika-tailscale-mcp",
-  "version": "1.0.0",
-  "private": true,
-  "dependencies": {
-    "@hexsleeves/tailscale-mcp-server": "2.2.0"
-  }
-}
