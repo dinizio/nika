@@ -19,7 +19,6 @@
             options = {
               programs.pi = lib.mkOption { type = lib.types.attrs; default = { }; };
               home.file = lib.mkOption { type = lib.types.attrs; default = { }; };
-              home.packages = lib.mkOption { type = lib.types.listOf lib.types.package; default = [ ]; };
               assertions = lib.mkOption { type = lib.types.list; default = [ ]; };
             };
           })
@@ -31,12 +30,9 @@
       packages.${system} = {
         default = piPackage;
         pi-coding-agent = piPackage;
-        tailscale-mcp = pkgs.callPackage ./packages/tailscale-mcp { };
       };
 
       checks.${system} = {
-        tailscale-mcp-package = pkgs.callPackage ./packages/tailscale-mcp { };
-
         web-access-package =
           assert builtins.elem "npm:pi-web-access@0.48.0" emptyHome.config.programs.pi.coding-agent.settings.packages;
           assert !(builtins.hasAttr "web-search" emptyHome.config.harness.plugins);
